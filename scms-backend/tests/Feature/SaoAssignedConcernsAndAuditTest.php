@@ -411,4 +411,375 @@ class SaoAssignedConcernsAndAuditTest extends TestCase
             'performed_by_name' => 'Active Officer Smith',
         ]);
     }
+
+    /** 11. SAO can update status and resolve a concern assigned to SAO when resolution is permitted */
+    public function test_sao_can_update_status_and_resolve_assigned_concern_when_permitted(): void
+    {
+        $concern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->saoDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Lost School ID Replacement Assistance',
+            'description'      => 'Requesting SAO assistance for lost school ID affidavit validation.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'pending',
+            'priority'         => 'medium',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        // 1. SAO updates status to in_progress
+        $statusRes = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/status", [
+                'status' => 'in_progress',
+                'notes'  => 'Reviewing student affidavit and ID replacement request.',
+            ]);
+
+        $statusRes->assertStatus(200)
+            ->assertJsonPath('concern.status', 'in_progress');
+
+        $this->assertDatabaseHas('concern_routing', [
+            'concern_id'   => $concern->concern_id,
+            'action'       => 'status_changed',
+            'performed_by' => $this->sao->id,
+        ]);
+
+        // 2. Resolution without required resolution remarks is rejected (422)
+        $emptyResolve = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => '',
+            ]);
+        $emptyResolve->assertStatus(422);
+        $this->assertEquals('in_progress', $concern->fresh()->status);
+
+        // 3. SAO resolves the concern with valid resolution remarks
+        $resolveRes = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Verified student affidavit and issued temporary campus pass and ID replacement endorsement.',
+            ]);
+
+        $resolveRes->assertStatus(200)
+            ->assertJsonPath('message', 'Concern resolved successfully.')
+            ->assertJsonPath('concern.status', 'resolved');
+
+        $fresh = $concern->fresh();
+        $this->assertEquals('resolved', $fresh->status);
+        $this->assertNotNull($fresh->resolved_at);
+    }
+
+    /** 12. SAO cannot resolve a concern assigned to an unrelated department or where SAO is not the primary owner */
+    public function test_sao_cannot_resolve_concern_assigned_to_unrelated_department_or_non_primary_role(): void
+    {
+        $cashierConcern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->cashierDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Tuition Payment Posting Inquiry',
+            'description'      => 'Assigned to Cashier, not SAO.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'pending',
+            'priority'         => 'medium',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        // Unrelated department -> 403 Forbidden
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$cashierConcern->concern_id}/resolve", [
+                'notes' => 'Attempted unauthorized resolution.',
+            ])
+            ->assertStatus(403);
+
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$cashierConcern->concern_id}/status", [
+                'status' => 'in_progress',
+            ])
+            ->assertStatus(403);
+
+        // Even when SAO is an active accepted collaborator on a Cashier concern, SAO cannot resolve it
+        \App\Models\ConcernCollaboration::create([
+            'concern_id'              => $cashierConcern->concern_id,
+            'primary_dept_id'         => $this->cashierDept->id,
+            'primary_office_name'     => 'Cashier',
+            'collaborator_dept_id'    => $this->saoDept->id,
+            'collaborator_office_name'=> $this->saoDept->name,
+            'requested_by'            => $this->staff->id,
+            'requested_by_name'       => $this->staff->name,
+            'collaboration_reason'    => 'Requesting SAO verification of scholarship clearance.',
+            'requested_assistance'    => 'Verify student scholarship status.',
+            'status'                  => 'accepted',
+        ]);
+
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$cashierConcern->concern_id}/resolve", [
+                'notes' => 'Collaborator attempting primary owner resolution.',
+            ])
+            ->assertStatus(403);
+
+        $this->assertEquals('pending', $cashierConcern->fresh()->status);
+    }
+
+    /** 13. SAO cannot bypass mandatory CAD approval */
+    public function test_sao_cannot_bypass_mandatory_cad_approval(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        $concern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->saoDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Major Campus Event Security & Budget Authorization',
+            'description'      => 'Requires Campus Administrator physical approval before resolution.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'in_progress',
+            'priority'         => 'high',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        // 1. SAO initiates CAD approval document
+        $genRes = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/cad/generate-document", [
+                'department_notes' => 'Requires CAD approval for campus-wide student assembly.',
+            ]);
+        $genRes->assertStatus(200);
+        $this->assertEquals('awaiting_submission', $concern->fresh()->cad_status);
+
+        // 2. Attempting to resolve while cad_status = 'awaiting_submission' is blocked (422)
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Attempting to resolve before CAD submission.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('cad_status', 'awaiting_submission');
+
+        // Also blocked via /status endpoint with status='resolved'
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/status", [
+                'status' => 'resolved',
+                'notes'  => 'Attempting to bypass CAD via status update.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('cad_status', 'awaiting_submission');
+
+        // 3. Record physical submission -> cad_status = 'awaiting_decision'; resolution still blocked
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/cad/record-submission", [
+                'submission_notes' => 'Delivered to CAD office.',
+            ])
+            ->assertStatus(200);
+
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Attempting to resolve while awaiting CAD decision.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('cad_status', 'awaiting_decision');
+
+        // 4. Upload signed CAD approval decision -> cad_status = 'approved'
+        $signedPdf = \Illuminate\Http\UploadedFile::fake()->create('cad_signed_sao.pdf', 120, 'application/pdf');
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/cad/upload-decision", [
+                'decision'        => 'approved',
+                'decision_notes'  => 'Approved by Campus Administrator.',
+                'signed_document' => $signedPdf,
+            ])
+            ->assertStatus(200);
+
+        $this->assertEquals('approved', $concern->fresh()->cad_status);
+
+        // 5. Now SAO can finalize and resolve the concern
+        $finalResolve = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'CAD approval received and student assembly permit issued by SAO.',
+            ]);
+
+        $finalResolve->assertStatus(200)
+            ->assertJsonPath('concern.status', 'resolved');
+    }
+
+    /** 14. SAO cannot bypass mandatory PCO approval */
+    public function test_sao_cannot_bypass_mandatory_pco_approval(): void
+    {
+        $concern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->saoDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Student Activity Center Facility Modification',
+            'description'      => 'Requires PCO department work approval before completion.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'in_progress',
+            'priority'         => 'medium',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        $pcoReq = \App\Models\PcoApprovalRequest::create([
+            'concern_id'               => $concern->concern_id,
+            'requesting_dept_id'       => $this->saoDept->id,
+            'requesting_office_name'   => $this->saoDept->name,
+            'requested_by'             => $this->sao->id,
+            'requested_by_name'        => $this->sao->name,
+            'approving_dept_id'        => $this->cashierDept->id,
+            'approving_office_name'    => 'Cashier',
+            'approval_reason'          => 'Budget clearance required.',
+            'proposed_work_description'=> 'Install partition panels.',
+            'work_scope'               => 'Student Center Room 101',
+            'status'                   => 'pending',
+            'is_work_authorized'       => false,
+        ]);
+
+        // Blocked while PCO approval is pending (422)
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Attempting to resolve while PCO approval is pending.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('pco_approval_status', 'pending');
+
+        // Once PCO approval is granted, SAO can resolve
+        $pcoReq->update([
+            'status'             => 'approved',
+            'is_work_authorized' => true,
+        ]);
+
+        $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Department approval granted and facility modification completed.',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('concern.status', 'resolved');
+    }
+
+    /** 15. Student, Department Staff, and Dean permissions remain unchanged */
+    public function test_student_dept_staff_and_dean_permissions_remain_unchanged(): void
+    {
+        $saoConcern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->saoDept->id,
+            'target_type'      => 'department',
+            'title'            => 'SAO Student Handbook Inquiry',
+            'description'      => 'Assigned to SAO.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'pending',
+            'priority'         => 'low',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        // Student, Dept Staff, and Dean cannot invoke SAO resolution endpoints (403)
+        foreach ([$this->student, $this->staff, $this->dean] as $nonSaoUser) {
+            $this->actingAs($nonSaoUser)
+                ->postJson("/api/sao/concerns/{$saoConcern->concern_id}/resolve", [
+                    'notes' => 'Unauthorized role attempt.',
+                ])
+                ->assertStatus(403);
+        }
+
+        // Dept Staff can still resolve their own Cashier concern
+        $cashierConcern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->cashierDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Cashier Official Receipt Verification',
+            'description'      => 'Assigned to Cashier.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'in_progress',
+            'priority'         => 'medium',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        $this->actingAs($this->staff)
+            ->postJson("/api/dept-staff/concerns/{$cashierConcern->concern_id}/resolve", [
+                'notes' => 'Resolved by Cashier staff.',
+            ])
+            ->assertStatus(200);
+        $this->assertEquals('resolved', $cashierConcern->fresh()->status);
+
+        // Dean can still resolve an escalated academic concern in their academic unit
+        $academicConcern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => null,
+            'target_type'      => 'dean',
+            'title'            => 'Academic Grade Appeal',
+            'description'      => 'Escalated to CCS Dean.',
+            'category'         => 'academic_units',
+            'workflow_type'    => 'academic',
+            'status'           => 'escalated',
+            'priority'         => 'high',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        $this->actingAs($this->dean)
+            ->postJson("/api/dean/concerns/{$academicConcern->concern_id}/resolve")
+            ->assertStatus(200);
+        $this->assertEquals('resolved', $academicConcern->fresh()->status);
+    }
+
+    /** 16 & 17. Authorized SAO resolution records timeline event and triggers student notification */
+    public function test_authorized_sao_resolution_records_timeline_event_and_triggers_student_notification(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $concern = Concern::create([
+            'student_id'       => $this->student->id,
+            'academic_unit_id' => $this->unit->id,
+            'dept_id'          => $this->saoDept->id,
+            'target_type'      => 'department',
+            'title'            => 'Student Organization Event Clearance',
+            'description'      => 'Requesting final SAO sign-off for organization seminar.',
+            'category'         => 'operational_departments',
+            'workflow_type'    => 'non_academic',
+            'status'           => 'in_progress',
+            'priority'         => 'medium',
+            'submitted_at'     => now(),
+            'last_updated'     => now(),
+        ]);
+
+        $remarks = 'SAO reviewed all required safety waivers and issued final event clearance permit #SAO-2026-089.';
+
+        $response = $this->actingAs($this->sao)
+            ->postJson("/api/sao/concerns/{$concern->concern_id}/resolve", [
+                'notes' => $remarks,
+            ]);
+
+        $response->assertStatus(200);
+
+        // Verify immutable timeline record in concern_routing
+        $this->assertDatabaseHas('concern_routing', [
+            'concern_id'        => $concern->concern_id,
+            'action'            => 'resolved',
+            'performed_by'      => $this->sao->id,
+            'performed_by_name' => 'SAO Director',
+            'notes'             => $remarks,
+        ]);
+
+        // Verify student notification triggered
+        \Illuminate\Support\Facades\Notification::assertSentTo(
+            $this->student,
+            \App\Notifications\ConcernWorkflowNotification::class,
+            function ($notification) use ($concern) {
+                $payload = $notification->toArray($this->student);
+                return ($payload['concern_id'] ?? null) === $concern->concern_id
+                    && ($payload['event'] ?? null) === 'resolved'
+                    && ($payload['title'] ?? null) === 'Concern Resolved'
+                    && ($payload['action_url'] ?? null) === "/student/concerns/{$concern->concern_id}";
+            }
+        );
+    }
 }

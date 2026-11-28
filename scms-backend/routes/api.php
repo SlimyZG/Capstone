@@ -68,6 +68,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/reports/export-csv', [\App\Http\Controllers\SaoOversightController::class, 'exportSaoCsv']);
         Route::get('/concerns/{id}', [\App\Http\Controllers\SaoOversightController::class, 'showConcern']);
         Route::get('/concerns/{id}/attachments/{index}', [ConcernController::class, 'showAttachment'])->whereNumber(['id', 'index']);
+        Route::post('/concerns/{id}/status', [\App\Http\Controllers\SaoOversightController::class, 'updateStatus'])->whereNumber('id');
+        Route::post('/concerns/{id}/resolve', [\App\Http\Controllers\SaoOversightController::class, 'resolve'])->whereNumber('id');
+        Route::post('/concerns/{id}/cad/initiate', [\App\Http\Controllers\SaoOversightController::class, 'generateCadDocument'])->whereNumber('id');
+        Route::post('/concerns/{id}/cad/generate-document', [\App\Http\Controllers\SaoOversightController::class, 'generateCadDocument'])->whereNumber('id');
+        Route::get('/concerns/{id}/cad/document', [\App\Http\Controllers\SaoOversightController::class, 'getCadDocument'])->whereNumber('id');
+        Route::post('/concerns/{id}/cad/record-submission', [\App\Http\Controllers\SaoOversightController::class, 'recordCadSubmission'])->whereNumber('id');
+        Route::post('/concerns/{id}/cad/upload-decision', [\App\Http\Controllers\SaoOversightController::class, 'uploadCadDecision'])->whereNumber('id');
         Route::get('/concerns/{id}/cad/signed-document', [\App\Http\Controllers\SaoOversightController::class, 'downloadCadSignedDocument']);
         Route::post('/concerns/{id}/priority-override', [\App\Http\Controllers\SaoOversightController::class, 'priorityOverride']);
         Route::post('/concerns/{id}/reply', [\App\Http\Controllers\SaoOversightController::class, 'reply']);

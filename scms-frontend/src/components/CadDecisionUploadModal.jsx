@@ -6,7 +6,8 @@ const CadDecisionUploadModal = ({
   isOpen,
   onClose,
   concern,
-  onDecisionRecorded
+  onDecisionRecorded,
+  routePrefix = '/dept-staff',
 }) => {
   const [decision, setDecision] = useState('approved');
   const [decisionDate, setDecisionDate] = useState(new Date().toISOString().split('T')[0]);
@@ -51,7 +52,7 @@ const CadDecisionUploadModal = ({
     formData.append('signed_document', file);
 
     try {
-      const response = await api.post(`/dept-staff/concerns/${concern.concern_id}/cad/upload-decision`, formData, {
+      const response = await api.post(`${routePrefix}/concerns/${concern.concern_id}/cad/upload-decision`, formData, {
         headers: {
           'Content-Type': 'multipart/form-data',
         },

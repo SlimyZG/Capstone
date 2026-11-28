@@ -7,7 +7,8 @@ const CadApprovalDocumentModal = ({
   onClose,
   concern,
   currentUser,
-  onGeneratedSuccess
+  onGeneratedSuccess,
+  routePrefix = '/dept-staff',
 }) => {
   const [departmentNotes, setDepartmentNotes] = useState(concern?.cad_department_notes || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -25,7 +26,7 @@ const CadApprovalDocumentModal = ({
     setIsSubmitting(true);
     setError(null);
     try {
-      const response = await api.post(`/dept-staff/concerns/${concern.concern_id}/cad/generate-document`, {
+      const response = await api.post(`${routePrefix}/concerns/${concern.concern_id}/cad/generate-document`, {
         department_notes: departmentNotes
       });
       if (onGeneratedSuccess) {

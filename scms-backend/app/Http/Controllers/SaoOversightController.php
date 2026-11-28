@@ -564,10 +564,12 @@ class SaoOversightController extends Controller
             ], 403);
         }
 
-        // If assigned to SAO, load routing and messages
+        // If assigned to SAO, load routing, CAD actors, and messages
         $concern->load([
             'routingHistory.performer',
             'priorityOverriddenBy:id,name,role',
+            'cadSubmittedBy:id,name,email',
+            'cadDecisionBy:id,name,email',
             'messages.sender:id,name,role',
         ]);
 
@@ -626,12 +628,336 @@ class SaoOversightController extends Controller
             'is_internal' => $validated['is_internal'] ?? false,
         ]);
 
-        $concern->update(['last_updated' => now()]);
+        if ($concern->status === 'pending') {
+            $concern->update([
+                'status'       => 'in_progress',
+                'last_updated' => now(),
+            ]);
+        } else {
+            $concern->update(['last_updated' => now()]);
+        }
+
+        try {
+            \App\Notifications\ConcernWorkflowNotification::sendNewMessageNotification(
+                $concern,
+                $message,
+                $request->user()
+            );
+        } catch (\Throwable $ne) {
+            \Illuminate\Support\Facades\Log::warning('Failed sending SAO reply notification: ' . $ne->getMessage());
+        }
 
         return response()->json([
             'message' => 'Message sent successfully.',
             'data'    => $message->load('sender:id,name,role'),
         ], 201);
+    }
+
+    /**
+     * Update the workflow status of an SAO-assigned concern (Primary Responsible Office only).
+     * Preserves Option A scoping, CAD approval requirements, and PCO approval requirements.
+     */
+    public function updateStatus(Request $request, int $id)
+    {
+        $concern = Concern::find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. In accordance with strict SAO oversight boundaries (Option A), SAO may only update status on concerns assigned to the Student Affairs Office.',
+            ], 403);
+        }
+
+        $user = $request->user();
+        if (!InterdepartmentalCoordinationController::isPrimaryOwner($user, $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may update the workflow status of this concern.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'status' => 'required|in:pending,in_progress,resolved',
+            'notes'  => 'nullable|string|max:2000',
+        ]);
+
+        if ($validated['status'] === 'resolved') {
+            return $this->resolve($request, $id);
+        }
+
+        if (!in_array($concern->status, ['pending', 'in_progress', 'returned'], true)) {
+            return response()->json([
+                'message' => "This concern's status cannot be changed to '{$validated['status']}' from its current status ('{$concern->status}').",
+            ], 422);
+        }
+
+        $oldStatus = $concern->status;
+        $concern->update([
+            'status'       => $validated['status'],
+            'last_updated' => now(),
+        ]);
+
+        $statusLabel = str_replace('_', ' ', $validated['status']);
+        $notesText = "Status updated from '" . str_replace('_', ' ', (string) $oldStatus) . "' to '{$statusLabel}' by Student Affairs Office (SAO).";
+        if (!empty($validated['notes'])) {
+            $notesText .= ' Notes: ' . trim($validated['notes']);
+        }
+
+        ConcernRouting::create([
+            'concern_id'   => $concern->concern_id,
+            'action'       => 'status_changed',
+            'performed_by' => $user->id,
+            'notes'        => $notesText,
+        ]);
+
+        return response()->json([
+            'message' => 'Concern status updated successfully.',
+            'concern' => $this->loadAuthorizedSaoConcern($user, $concern),
+        ]);
+    }
+
+    /**
+     * Resolve an SAO-assigned concern (Primary Responsible Office only).
+     * Enforces:
+     * 1. Option A SAO scope & Primary Responsible Office ownership.
+     * 2. Valid resolvable status ('pending', 'in_progress', 'approved', 'returned').
+     * 3. Mandatory CAD approval completion when CAD workflow has been initiated.
+     * 4. Mandatory PCO work authorization completion when a PCO approval request is active.
+     * 5. Required resolution remarks/summary logged to the workflow routing timeline.
+     * 6. Student resolution notification and collaboration/transfer cleanup.
+     */
+    public function resolve(Request $request, int $id)
+    {
+        $concern = Concern::find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. In accordance with strict SAO oversight boundaries (Option A), SAO may only resolve concerns assigned to the Student Affairs Office.',
+            ], 403);
+        }
+
+        $user = $request->user();
+        if (!InterdepartmentalCoordinationController::isPrimaryOwner($user, $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may resolve this concern.',
+            ], 403);
+        }
+
+        if (!in_array($concern->status, ['pending', 'in_progress', 'approved', 'returned'], true)) {
+            return response()->json([
+                'message' => "This concern cannot be resolved from its current status ('{$concern->status}').",
+            ], 422);
+        }
+
+        if (!empty($concern->cad_status) && $concern->cad_status !== 'approved') {
+            return response()->json([
+                'message'    => "Cannot resolve concern while CAD administrative approval is '{$concern->cad_status}'. Complete the mandatory CAD approval workflow and upload the signed CAD determination before resolving this concern.",
+                'cad_status' => $concern->cad_status,
+            ], 422);
+        }
+
+        if ($blockingPco = InterdepartmentalCoordinationController::hasBlockingPcoApproval($concern)) {
+            return response()->json([
+                'message'             => "Cannot resolve concern while PCO Department Approval from {$blockingPco->approving_office_name} is '{$blockingPco->status}'. Formal departmental approval must be granted before work requiring authorization can be completed.",
+                'pco_approval_status' => $blockingPco->status,
+            ], 422);
+        }
+
+        $rawNotes = $request->input('notes') ?? $request->input('resolution_notes') ?? $request->input('remarks');
+        $request->merge([
+            'notes' => is_string($rawNotes) ? trim($rawNotes) : $rawNotes,
+        ]);
+
+        $validated = $request->validate([
+            'notes' => 'required|string|min:5|max:2000',
+        ], [
+            'notes.required' => 'Resolution remarks or a resolution summary is required to resolve an assigned concern.',
+            'notes.min'      => 'Resolution remarks must be at least 5 characters.',
+        ]);
+
+        $resolutionNotes = trim($validated['notes']);
+
+        $concern->update([
+            'status'       => 'resolved',
+            'resolved_at'  => now(),
+            'last_updated' => now(),
+        ]);
+
+        // Close out any remaining pending transfer requests or active collaborations on resolution
+        \App\Models\ConcernTransferRequest::where('concern_id', $concern->concern_id)
+            ->where('status', 'pending')
+            ->update([
+                'status'          => 'cancelled',
+                'decided_by'      => $user->id,
+                'decided_by_name' => $user->name,
+                'decision_notes'  => 'Concern resolved by Student Affairs Office (SAO).',
+                'decided_at'      => now(),
+            ]);
+
+        \App\Models\ConcernCollaboration::where('concern_id', $concern->concern_id)
+            ->where('status', 'accepted')
+            ->update([
+                'status'            => 'completed',
+                'responded_by'      => $user->id,
+                'responded_by_name' => $user->name,
+                'response_notes'    => 'Concern resolved by Student Affairs Office (SAO).',
+                'completed_at'      => now(),
+            ]);
+
+        ConcernRouting::create([
+            'concern_id'   => $concern->concern_id,
+            'action'       => 'resolved',
+            'performed_by' => $user->id,
+            'notes'        => $resolutionNotes,
+        ]);
+
+        try {
+            \App\Jobs\GenerateResolutionSummary::dispatch($concern);
+        } catch (\Throwable $je) {
+            \Illuminate\Support\Facades\Log::warning('GenerateResolutionSummary dispatch warning: ' . $je->getMessage());
+        }
+
+        // Notify student that their concern has been resolved by SAO
+        try {
+            if ($concern->student) {
+                $concern->student->notify(new \App\Notifications\ConcernWorkflowNotification(
+                    $concern->concern_id,
+                    'Concern Resolved',
+                    "Your concern '{$concern->title}' has been resolved by the Student Affairs Office (SAO).",
+                    'resolved',
+                    $concern->workflow_type ?? 'non_academic',
+                    "/student/concerns/{$concern->concern_id}"
+                ));
+            }
+        } catch (\Throwable $ne) {
+            \Illuminate\Support\Facades\Log::warning('Failed sending SAO resolution notification: ' . $ne->getMessage());
+        }
+
+        return response()->json([
+            'message' => 'Concern resolved successfully.',
+            'concern' => $this->loadAuthorizedSaoConcern($user, $concern),
+        ]);
+    }
+
+    /**
+     * Generate or initiate CAD approval document for an SAO-assigned non-academic concern (Primary Owner only).
+     */
+    public function generateCadDocument(Request $request, int $id)
+    {
+        $concern = Concern::find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern) || !InterdepartmentalCoordinationController::isPrimaryOwner($request->user(), $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may generate CAD approval documents for this concern.',
+            ], 403);
+        }
+
+        return app(DeptStaffController::class)->generateCadDocument($request, $id);
+    }
+
+    /**
+     * Get printable CAD approval document metadata for an SAO-assigned concern.
+     */
+    public function getCadDocument(Request $request, int $id)
+    {
+        $concern = Concern::with(['student.academicUnit', 'department', 'cadSubmittedBy', 'cadDecisionBy'])->find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern) || !InterdepartmentalCoordinationController::isPrimaryOwner($request->user(), $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may access CAD approval document generation for this concern.',
+            ], 403);
+        }
+
+        if ($concern->workflow_type === 'academic' || $concern->category === 'academic_units') {
+            return response()->json([
+                'message' => 'CAD approval workflow applies only to operational and non-academic concerns.',
+            ], 422);
+        }
+
+        $ref = new \ReflectionMethod(DeptStaffController::class, 'buildCadDocumentPayload');
+        $ref->setAccessible(true);
+        $payload = $ref->invoke(app(DeptStaffController::class), $concern, $request->user());
+
+        return response()->json([
+            'document_data' => $payload,
+        ]);
+    }
+
+    /**
+     * Record physical submission of CAD document for an SAO-assigned concern (Primary Owner only).
+     */
+    public function recordCadSubmission(Request $request, int $id)
+    {
+        $concern = Concern::find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern) || !InterdepartmentalCoordinationController::isPrimaryOwner($request->user(), $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may record physical CAD submission for this concern.',
+            ], 403);
+        }
+
+        return app(DeptStaffController::class)->recordCadSubmission($request, $id);
+    }
+
+    /**
+     * Upload signed CAD document and record physical CAD determination for an SAO-assigned concern (Primary Owner only).
+     */
+    public function uploadCadDecision(Request $request, int $id)
+    {
+        $concern = Concern::find($id);
+        if (!$concern) {
+            return response()->json(['message' => 'Concern not found.'], 404);
+        }
+
+        if (!$this->isAssignedToSao($concern) || !InterdepartmentalCoordinationController::isPrimaryOwner($request->user(), $concern)) {
+            return response()->json([
+                'message' => 'Unauthorized. Only the primary responsible office may record CAD decisions for this concern.',
+            ], 403);
+        }
+
+        return app(DeptStaffController::class)->uploadCadDecision($request, $id);
+    }
+
+    /**
+     * Reload an SAO-authorized concern with full detail relations, masking, SLA, prediction, and coordination metadata.
+     */
+    private function loadAuthorizedSaoConcern(\App\Models\User $user, Concern $concern): Concern
+    {
+        $fresh = $concern->fresh([
+            'academicUnit',
+            'department',
+            'student',
+            'routingHistory.performer',
+            'priorityOverriddenBy:id,name,role',
+            'cadSubmittedBy:id,name,email',
+            'cadDecisionBy:id,name,email',
+            'messages.sender:id,name,role',
+        ]);
+
+        if ($fresh->is_anonymous && $fresh->student) {
+            $fresh->student->name = 'Anonymous Student';
+            $fresh->student->student_id_number = '********';
+            $fresh->student->email = 'anonymous@scms.local';
+        }
+
+        $fresh->sla = app(\App\Services\ConcernSlaService::class)->describe($fresh);
+        $fresh->prediction = app(\App\Services\ResolutionPredictionService::class)->predict($fresh);
+        $fresh->coordination = InterdepartmentalCoordinationController::buildCoordinationPayload($user, $fresh);
+
+        return $fresh;
     }
 
     /**
