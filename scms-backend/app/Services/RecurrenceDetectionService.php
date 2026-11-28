@@ -90,10 +90,12 @@ class RecurrenceDetectionService
                     continue;
                 }
 
-                // Stage 3: Semantic Verification
+                // Stage 3: Semantic Verification (Opt-in via recurrence.gemini_verification_enabled so student
+                // concern submissions do not trigger a second synchronous Gemini API call inside DB locks)
                 $isVerified = true;
                 if (
                     $this->gemini
+                    && filter_var(config('recurrence.gemini_verification_enabled', false), FILTER_VALIDATE_BOOLEAN)
                     && filter_var(config('services.gemini.enabled', false), FILTER_VALIDATE_BOOLEAN)
                     && trim((string) config('services.gemini.api_key', '')) !== ''
                 ) {

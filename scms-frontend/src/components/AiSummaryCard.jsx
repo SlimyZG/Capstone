@@ -2,7 +2,13 @@ import { useEffect, useId, useState } from 'react';
 import { Sparkles, Cpu, Bot, AlertCircle, Clock, ChevronDown, ChevronUp } from 'lucide-react';
 import { buildSummaryPreview } from '../utils/summaryPreview';
 
-const AiSummaryCard = ({ summary, metadata = null, title = 'AI Issue Summary', className = '' }) => {
+const AiSummaryCard = ({
+  summary,
+  metadata = null,
+  title = 'AI Issue Summary',
+  className = '',
+  showStatusWhenEmpty = false,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const summaryId = useId();
 
@@ -10,10 +16,12 @@ const AiSummaryCard = ({ summary, metadata = null, title = 'AI Issue Summary', c
     setIsExpanded(false);
   }, [summary]);
 
-  if (!summary) return null;
+  const { preview, full, isCollapsible } = buildSummaryPreview(summary || '');
+  const hasSummaryText = Boolean(full);
 
-  const { preview, full, isCollapsible } = buildSummaryPreview(summary);
-  if (!full) return null;
+  if (!hasSummaryText && !showStatusWhenEmpty) {
+    return null;
+  }
 
   // Determine source badge styling and label
   let sourceBadge = (
@@ -28,14 +36,14 @@ const AiSummaryCard = ({ summary, metadata = null, title = 'AI Issue Summary', c
       sourceBadge = (
         <span className="inline-flex items-center gap-1 text-[11px] text-red-700 font-medium bg-red-50 px-2 py-0.5 rounded-full border border-red-200">
           <AlertCircle size={11} className="text-red-500 shrink-0" />
-          Fallback Inactive
+          {metadata.label || 'Analysis Unavailable'}
         </span>
       );
-    } else if (metadata.status === 'pending') {
+    } else if (metadata.status === 'pending' || metadata.status === 'processing' || !hasSummaryText) {
       sourceBadge = (
-        <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-medium bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200 animate-pulse">
+        <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-medium bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
           <Clock size={11} className="text-amber-500 shrink-0" />
-          Processing...
+          {metadata.label || 'Processing...'}
         </span>
       );
     } else if (metadata.source === 'gemini' && !metadata.is_fallback) {
@@ -68,34 +76,44 @@ const AiSummaryCard = ({ summary, metadata = null, title = 'AI Issue Summary', c
           {sourceBadge}
         </div>
       </div>
-      <p
-        id={summaryId}
-        className="text-sm text-slate-800 leading-relaxed font-normal break-words whitespace-normal"
-      >
-        {isExpanded || !isCollapsible ? full : preview}
-      </p>
-      {isCollapsible && (
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            aria-expanded={isExpanded}
-            aria-controls={summaryId}
-            onClick={() => setIsExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1 text-xs font-bold text-[#1e3a8a] hover:text-blue-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded cursor-pointer"
+      {hasSummaryText ? (
+        <>
+          <p
+            id={summaryId}
+            className="text-sm text-slate-800 leading-relaxed font-normal break-words whitespace-normal"
           >
-            {isExpanded ? (
-              <>
-                <ChevronUp size={14} />
-                <span>Show Less</span>
-              </>
-            ) : (
-              <>
-                <ChevronDown size={14} />
-                <span>Show Full Summary</span>
-              </>
-            )}
-          </button>
-        </div>
+            {isExpanded || !isCollapsible ? full : preview}
+          </p>
+          {isCollapsible && (
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                aria-controls={summaryId}
+                onClick={() => setIsExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#1e3a8a] hover:text-blue-700 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded cursor-pointer"
+              >
+                {isExpanded ? (
+                  <>
+                    <ChevronUp size={14} />
+                    <span>Show Less</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={14} />
+                    <span>Show Full Summary</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="text-xs text-slate-600 italic leading-relaxed">
+          {metadata?.status === 'failed'
+            ? 'AI summary generation was unavailable when this concern was submitted. The concern was saved safely; refer to the full student concern description below.'
+            : 'AI issue summary is currently pending or was interrupted during submission. Refer to the full student concern description below.'}
+        </p>
       )}
     </div>
   );

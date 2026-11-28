@@ -1,15 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  CloudUpload, 
-  Send, 
-  BookOpen, 
-  Building2, 
-  AlertCircle, 
-  Sparkles, 
-  CheckCircle2, 
-  Loader2, 
-  HelpCircle,
+import {
+  CloudUpload,
+  Send,
+  BookOpen,
+  Building2,
+  AlertCircle,
+  Sparkles,
+  CheckCircle2,
+  Loader2,
   AlertTriangle,
   GraduationCap
 } from 'lucide-react';
@@ -39,6 +38,12 @@ const SubmitConcern = () => {
   const [aiLoading, setAiLoading] = useState(false);
   const [aiRecommendation, setAiRecommendation] = useState(null);
   const [aiError, setAiError] = useState('');
+  const idempotencyKeyRef = useRef(`scms-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+
+  // Regenerate idempotency key only when form fields change so retries of the exact same draft deduplicate
+  useEffect(() => {
+    idempotencyKeyRef.current = `scms-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }, [formData.title, formData.description, formData.workflow_type, formData.dept_id]);
 
   const registeredUnitName = user?.academic_unit?.name || null;
   const hasAcademicUnit = Boolean(user?.academic_unit_id && registeredUnitName);
@@ -57,6 +62,7 @@ const SubmitConcern = () => {
 
   // Request AI Department Recommendation for Non-Academic
   const handleRequestAiRecommendation = async () => {
+    if (aiLoading) return;
     if (!formData.title.trim() || !formData.description.trim()) {
       setAiError('Please enter both a title and description before requesting an AI recommendation.');
       return;
@@ -64,6 +70,7 @@ const SubmitConcern = () => {
 
     setAiLoading(true);
     setAiError('');
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     try {
       const res = await api.post('/concerns/recommend-routing', {
@@ -71,7 +78,11 @@ const SubmitConcern = () => {
         description: formData.description,
       });
 
-      const rec = res.data;
+      const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      const rec = {
+        ...(res.data || {}),
+        client_elapsed_ms: elapsedMs,
+      };
       setAiRecommendation(rec);
 
       // If a department ID was confidently identified, pre-select it
@@ -114,13 +125,16 @@ const SubmitConcern = () => {
   };
 
   const handleSubmit = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     const payload = new FormData();
     payload.append('title', formData.title);
     payload.append('description', formData.description);
     payload.append('workflow_type', formData.workflow_type);
+    payload.append('idempotency_key', idempotencyKeyRef.current);
 
     if (formData.workflow_type === 'non_academic') {
       payload.append('dept_id', formData.dept_id);
@@ -131,13 +145,28 @@ const SubmitConcern = () => {
     });
 
     try {
-      await api.post('/concerns', payload, {
+      const res = await api.post('/concerns', payload, {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
       });
+      const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      if (typeof window !== 'undefined') {
+        // Store sanitized timing breakdown only (never concern content or user PII)
+        window.__SCMS_LAST_SUBMIT_METRICS__ = {
+          client_roundtrip_ms: elapsedMs,
+          server_metrics: res.data?.performance_metrics || null,
+        };
+      }
       setShowRoutingModal(false);
-      navigate('/student/concerns');
+      navigate('/student/concerns', {
+        state: {
+          submissionSuccess: true,
+          message: res.data?.message || 'Concern submitted successfully.',
+          concernId: res.data?.concern?.concern_id || null,
+          targetName: getDestinationName(),
+        },
+      });
     } catch (err) {
       setShowRoutingModal(false);
       setError(err.response?.data?.message || 'Submission failed. Please check your information and try again.');
@@ -185,11 +214,10 @@ const SubmitConcern = () => {
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Academic Option */}
-              <label className={`flex items-start p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                formData.workflow_type === 'academic' 
-                  ? 'border-blue-600 bg-blue-50/50 shadow-2xs' 
-                  : 'border-slate-200 hover:border-slate-300 bg-white'
-              }`}>
+              <label className={`flex items-start p-4 rounded-xl border-2 cursor-pointer transition-all ${formData.workflow_type === 'academic'
+                ? 'border-blue-600 bg-blue-50/50 shadow-2xs'
+                : 'border-slate-200 hover:border-slate-300 bg-white'
+                }`}>
                 <input
                   type="radio"
                   name="workflow_type"
@@ -214,11 +242,10 @@ const SubmitConcern = () => {
               </label>
 
               {/* Non-Academic Option */}
-              <label className={`flex items-start p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                formData.workflow_type === 'non_academic' 
-                  ? 'border-blue-600 bg-blue-50/50 shadow-2xs' 
-                  : 'border-slate-200 hover:border-slate-300 bg-white'
-              }`}>
+              <label className={`flex items-start p-4 rounded-xl border-2 cursor-pointer transition-all ${formData.workflow_type === 'non_academic'
+                ? 'border-blue-600 bg-blue-50/50 shadow-2xs'
+                : 'border-slate-200 hover:border-slate-300 bg-white'
+                }`}>
                 <input
                   type="radio"
                   name="workflow_type"
@@ -344,11 +371,10 @@ const SubmitConcern = () => {
 
               {/* AI Recommendation Result Card */}
               {aiRecommendation && (
-                <div className={`p-4 rounded-xl border transition-all ${
-                  aiRecommendation.requires_manual_selection
-                    ? 'bg-amber-50/70 border-amber-200'
-                    : 'bg-blue-50/70 border-blue-200'
-                }`}>
+                <div className={`p-4 rounded-xl border transition-all ${aiRecommendation.requires_manual_selection
+                  ? 'bg-amber-50/70 border-amber-200'
+                  : 'bg-blue-50/70 border-blue-200'
+                  }`}>
                   <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded-md bg-blue-100 text-[#1e3a8a] flex items-center justify-center">
@@ -360,11 +386,10 @@ const SubmitConcern = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        aiRecommendation.confidence >= 0.70
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-amber-100 text-amber-800 border border-amber-200'
-                      }`}>
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${aiRecommendation.confidence >= 0.70
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200'
+                        }`}>
                         {Math.round(aiRecommendation.confidence * 100)}% Confidence
                       </span>
                       <span className="text-[10px] text-slate-500 capitalize">

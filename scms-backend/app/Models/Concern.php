@@ -230,16 +230,18 @@ class Concern extends Model
     public function getAiMetadataAttribute(): array
     {
         $status = $this->ai_status ?? 'pending';
+        $hasSummary = !empty(trim((string) ($this->ai_summary ?? '')));
 
         $user = auth('sanctum')->user() ?? auth()->user() ?? request()?->user();
         $isAuthorized = $user && in_array($user->role, ['dept_staff', 'dean', 'sao', 'admin'], true);
 
         if ($status === 'failed') {
             $meta = [
-                'status' => 'failed',
-                'source' => 'failed',
-                'label' => 'Analysis Failed',
-                'is_fallback' => false,
+                'status'            => 'failed',
+                'source'            => 'failed',
+                'label'             => 'Analysis Failed',
+                'is_fallback'       => false,
+                'summary_available' => $hasSummary,
             ];
             if ($isAuthorized) {
                 $meta['tokens_used'] = 0;
@@ -247,12 +249,13 @@ class Concern extends Model
             return $meta;
         }
 
-        if ($status === 'pending') {
+        if (in_array($status, ['pending', 'processing'], true) || !$hasSummary) {
             $meta = [
-                'status' => 'pending',
-                'source' => 'pending',
-                'label' => 'Processing...',
-                'is_fallback' => false,
+                'status'            => 'pending',
+                'source'            => 'pending',
+                'label'             => 'Processing...',
+                'is_fallback'       => false,
+                'summary_available' => $hasSummary,
             ];
             if ($isAuthorized) {
                 $meta['tokens_used'] = 0;
@@ -277,10 +280,11 @@ class Concern extends Model
         $isGemini = $tokensUsed > 0;
 
         $meta = [
-            'status' => 'complete',
-            'source' => $isGemini ? 'gemini' : 'local_fallback',
-            'label' => $isGemini ? 'Gemini AI' : 'Rule-based Engine',
-            'is_fallback' => !$isGemini,
+            'status'            => 'complete',
+            'source'            => $isGemini ? 'gemini' : 'local_fallback',
+            'label'             => $isGemini ? 'Gemini AI' : 'Rule-based Engine',
+            'is_fallback'       => !$isGemini,
+            'summary_available' => true,
         ];
 
         if ($isAuthorized) {

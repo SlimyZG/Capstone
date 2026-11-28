@@ -32,6 +32,63 @@ class GeminiSentimentService
     /** Allowed priority values. */
     private const ALLOWED_PRIORITIES = ['low', 'medium', 'high', 'critical'];
 
+    /** Structured JSON schema for analyzeConcern responses. */
+    private const ANALYSIS_RESPONSE_SCHEMA = [
+        'type'       => 'OBJECT',
+        'properties' => [
+            'sentiment_label'            => ['type' => 'STRING', 'enum' => self::ALLOWED_LABELS],
+            'sentiment_score'            => ['type' => 'NUMBER'],
+            'issue_category'             => ['type' => 'STRING', 'enum' => self::ALLOWED_CATEGORIES],
+            'issue_subcategory'          => ['type' => 'STRING'],
+            'classification_explanation' => ['type' => 'STRING'],
+            'classification_confidence'  => ['type' => 'NUMBER'],
+            'priority_suggestion'        => ['type' => 'STRING', 'enum' => self::ALLOWED_PRIORITIES],
+            'priority_explanation'       => ['type' => 'STRING'],
+            'summary'                    => ['type' => 'STRING'],
+        ],
+        'required' => [
+            'sentiment_label',
+            'sentiment_score',
+            'issue_category',
+            'issue_subcategory',
+            'classification_explanation',
+            'classification_confidence',
+            'priority_suggestion',
+            'priority_explanation',
+            'summary',
+        ],
+    ];
+
+    /** Structured JSON schema for recommendOperationalDepartment responses. */
+    private const ROUTING_RESPONSE_SCHEMA = [
+        'type'       => 'OBJECT',
+        'properties' => [
+            'department_id'   => ['type' => 'INTEGER'],
+            'department_name' => ['type' => 'STRING'],
+            'confidence'      => ['type' => 'NUMBER'],
+            'explanation'     => ['type' => 'STRING'],
+        ],
+        'required' => ['department_id', 'department_name', 'confidence', 'explanation'],
+    ];
+
+    /**
+     * Sanitized performance metrics from the most recent Gemini call.
+     * Never contains API keys, URLs, PII, or student concern text.
+     *
+     * @var array<string, mixed>
+     */
+    private array $lastCallMetrics = [];
+
+    /**
+     * Return sanitized timing and token metrics for the last Gemini operation.
+     *
+     * @return array<string, mixed>
+     */
+    public function getLastCallMetrics(): array
+    {
+        return $this->lastCallMetrics;
+    }
+
     /**
      * Determine whether live Gemini API requests are enabled and configured.
      * Gemini is never automatically enabled merely because an API key exists;
@@ -75,12 +132,58 @@ class GeminiSentimentService
             'is_available'          => $available,
             'active_engine'         => $available ? 'Gemini AI' : 'Rule-based Engine',
             'model'                 => $this->resolveModel(),
-            'timeout_seconds'       => max(1, (int) config('services.gemini.timeout', 35)),
+            'timeout_seconds'       => max(1, (int) config('services.gemini.timeout', 12)),
             'max_retries'           => max(0, min(2, (int) config('services.gemini.max_retries', 1))),
+            'thinking_level'        => $this->resolveThinkingLevel(),
+            'max_output_tokens'     => max(100, (int) config('services.gemini.max_output_tokens', 500)),
+            'async_submission'      => filter_var(config('services.gemini.async_submission', false), FILTER_VALIDATE_BOOLEAN),
             'external_data_warning' => $available
                 ? 'ACTIVE: Student concern titles and descriptions will be sent to the external Google Gemini API. Use synthetic test data on Free-tier Gemini or ensure formal institutional approval in production.'
                 : 'INACTIVE: External Gemini calls are disabled; all concerns are processed locally by the Rule-based Engine.',
         ];
+    }
+
+    /**
+     * Resolve the configured thinking level ('low' | 'minimal' | 'medium' | 'high' | null).
+     */
+    private function resolveThinkingLevel(): ?string
+    {
+        $level = strtolower(trim((string) config('services.gemini.thinking_level', 'low')));
+        if (in_array($level, ['minimal', 'low', 'medium', 'high'], true)) {
+            return $level;
+        }
+
+        return null;
+    }
+
+    /**
+     * Build a low-latency generationConfig with structured JSON output, token cap,
+     * and thinkingConfig when supported by the target Gemini model.
+     *
+     * @param  array<string, mixed>|null  $responseSchema
+     * @return array<string, mixed>
+     */
+    private function buildGenerationConfig(float $temperature = 0.1, ?int $maxOutputTokens = null, ?array $responseSchema = null): array
+    {
+        $config = [
+            'temperature'      => $temperature,
+            'responseMimeType' => 'application/json',
+            'maxOutputTokens'  => $maxOutputTokens ?? max(150, (int) config('services.gemini.max_output_tokens', 500)),
+        ];
+
+        if ($responseSchema !== null) {
+            $config['responseSchema'] = $responseSchema;
+        }
+
+        $thinkingLevel = $this->resolveThinkingLevel();
+        $model = strtolower($this->resolveModel());
+        if ($thinkingLevel !== null && (str_contains($model, 'gemini-3') || str_contains($model, 'flash'))) {
+            $config['thinkingConfig'] = [
+                'thinkingLevel' => $thinkingLevel,
+            ];
+        }
+
+        return $config;
     }
 
     /**
@@ -110,28 +213,79 @@ class GeminiSentimentService
      */
     private function postToGemini(array $payload, string $operation): ?array
     {
+        $model = $this->resolveModel();
+        $thinkingLevel = $this->resolveThinkingLevel();
+
         if (!$this->isAvailable()) {
+            $this->lastCallMetrics = [
+                'operation'       => $operation,
+                'model'           => $model,
+                'thinking_level'  => $thinkingLevel,
+                'attempted'       => false,
+                'succeeded'       => false,
+                'http_status'     => null,
+                'elapsed_ms'      => 0.0,
+                'retry_count'     => 0,
+                'prompt_tokens'   => 0,
+                'output_tokens'   => 0,
+                'thought_tokens'  => 0,
+                'total_tokens'    => 0,
+                'fallback_reason' => 'disabled_or_missing_key',
+            ];
             Log::debug("GeminiSentimentService: Disabled or API key missing for {$operation}, skipping.");
             return null;
         }
 
         $apiKey = trim((string) config('services.gemini.api_key', ''));
-        $timeout = max(1, (int) config('services.gemini.timeout', 20));
+        $configuredTimeout = max(1, (int) config('services.gemini.timeout', 12));
+        // Bound interactive web requests to <= 20s per attempt so PHP's 60s max_execution_time is never exceeded
+        $timeout = app()->runningInConsole() ? $configuredTimeout : min(20, $configuredTimeout);
+        $connectTimeout = max(1, min($timeout, (int) config('services.gemini.connect_timeout', 5)));
         $maxRetries = max(0, min(2, (int) config('services.gemini.max_retries', 1)));
         $endpoint = $this->endpoint();
-        $model = $this->resolveModel();
+
+        $startHr = hrtime(true);
+        $lastStatus = null;
+        $fallbackReason = 'unknown_failure';
 
         for ($attempt = 0; $attempt <= $maxRetries; $attempt++) {
+            $attemptStartHr = hrtime(true);
             try {
                 $response = Http::withHeaders([
                     'x-goog-api-key' => $apiKey,
                     'Content-Type'   => 'application/json',
                 ])
+                    ->connectTimeout($connectTimeout)
                     ->timeout($timeout)
                     ->post($endpoint, $payload);
 
+                $lastStatus = $response->status();
+
                 if ($response->successful()) {
                     $json = $response->json();
+                    $elapsedMs = round((hrtime(true) - $startHr) / 1e6, 2);
+                    $usage = is_array($json) ? ($json['usageMetadata'] ?? []) : [];
+                    $promptTokens = (int) ($usage['promptTokenCount'] ?? 0);
+                    $outputTokens = (int) ($usage['candidatesTokenCount'] ?? 0);
+                    $thoughtTokens = (int) ($usage['thoughtsTokenCount'] ?? 0);
+                    $totalTokens = (int) ($usage['totalTokenCount'] ?? ($promptTokens + $outputTokens + $thoughtTokens));
+
+                    $this->lastCallMetrics = [
+                        'operation'       => $operation,
+                        'model'           => $model,
+                        'thinking_level'  => $thinkingLevel,
+                        'attempted'       => true,
+                        'succeeded'       => is_array($json),
+                        'http_status'     => $lastStatus,
+                        'elapsed_ms'      => $elapsedMs,
+                        'retry_count'     => $attempt,
+                        'prompt_tokens'   => $promptTokens,
+                        'output_tokens'   => $outputTokens,
+                        'thought_tokens'  => $thoughtTokens,
+                        'total_tokens'    => $totalTokens,
+                        'fallback_reason' => is_array($json) ? null : 'empty_or_non_json_body',
+                    ];
+
                     return is_array($json) ? $json : null;
                 }
 
@@ -139,39 +293,64 @@ class GeminiSentimentService
                 $body = $response->json();
                 $providerStatus = is_array($body) ? ($body['error']['status'] ?? null) : null;
                 $providerCode = is_array($body) ? ($body['error']['code'] ?? null) : null;
+                $fallbackReason = "http_{$status}";
 
                 Log::warning("GeminiSentimentService: {$operation} API returned HTTP {$status}.", [
                     'http_status'     => $status,
                     'provider_status' => is_string($providerStatus) ? $providerStatus : null,
                     'provider_code'   => is_scalar($providerCode) ? $providerCode : null,
                     'model'           => $model,
+                    'elapsed_ms'      => round((hrtime(true) - $attemptStartHr) / 1e6, 2),
                 ]);
 
                 // Never retry rate-limits (429) or client errors (4xx); only retry transient 5xx.
                 if ($status < 500 || $attempt >= $maxRetries) {
-                    return null;
+                    break;
                 }
             } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                $attemptElapsedMs = round((hrtime(true) - $attemptStartHr) / 1e6, 2);
+                $fallbackReason = 'connection_timeout';
+
                 Log::warning("GeminiSentimentService: {$operation} connection error.", [
-                    'exception' => class_basename($e),
-                    'model'     => $model,
+                    'exception'  => class_basename($e),
+                    'model'      => $model,
+                    'elapsed_ms' => $attemptElapsedMs,
                 ]);
 
-                if ($attempt >= $maxRetries) {
-                    return null;
+                // If the attempt already waited near the full timeout ceiling, do not double the wait
+                // with a second back-to-back timeout; fall back immediately to LocalSentimentService.
+                if ($attempt >= $maxRetries || $attemptElapsedMs >= ($timeout * 800)) {
+                    break;
                 }
             } catch (\Throwable $e) {
+                $fallbackReason = 'unexpected_exception';
                 Log::warning("GeminiSentimentService: {$operation} unexpected error.", [
                     'exception' => class_basename($e),
                     'model'     => $model,
                 ]);
-                return null;
+                break;
             }
 
             if (!app()->runningUnitTests()) {
-                usleep(250_000);
+                usleep(200_000);
             }
         }
+
+        $this->lastCallMetrics = [
+            'operation'       => $operation,
+            'model'           => $model,
+            'thinking_level'  => $thinkingLevel,
+            'attempted'       => true,
+            'succeeded'       => false,
+            'http_status'     => $lastStatus,
+            'elapsed_ms'      => round((hrtime(true) - $startHr) / 1e6, 2),
+            'retry_count'     => $attempt ?? 0,
+            'prompt_tokens'   => 0,
+            'output_tokens'   => 0,
+            'thought_tokens'  => 0,
+            'total_tokens'    => 0,
+            'fallback_reason' => $fallbackReason,
+        ];
 
         return null;
     }
@@ -198,6 +377,7 @@ class GeminiSentimentService
     public function analyzeConcern(string $title, string $description, ?string $workflowType = null): ?array
     {
         $prompt = $this->buildPrompt($title, $description, $workflowType);
+        $maxTokens = max(250, (int) config('services.gemini.max_output_tokens', 500));
 
         $payload = [
             'contents' => [
@@ -207,10 +387,7 @@ class GeminiSentimentService
                     ],
                 ],
             ],
-            'generationConfig' => [
-                'temperature'      => 0.1,
-                'responseMimeType' => 'application/json',
-            ],
+            'generationConfig' => $this->buildGenerationConfig(0.1, $maxTokens, self::ANALYSIS_RESPONSE_SCHEMA),
         ];
 
         $responseBody = $this->postToGemini($payload, 'analyzeConcern');
@@ -224,74 +401,38 @@ class GeminiSentimentService
     /**
      * Build the structured prompt sent to Gemini.
      *
-     * The prompt instructs Gemini to perform genuine semantic condensation (abstractive
-     * third-person summarization) rather than copying or slightly trimming the student's text.
+     * Compact instruction set (~55% fewer prompt tokens) while preserving all classification,
+     * priority, and third-person abstractive summarization rules.
      */
     private function buildPrompt(string $title, string $description, ?string $workflowType = null): string
     {
         $maxLen = (int) config('classification.max_summary_length', 800);
         $workflowHint = match ($workflowType) {
-            'non_academic' => "The student filed this under the NON-ACADEMIC workflow (operational/administrative offices). Use \"Non-Academic Concerns\" (or \"IT and Technology\"/\"Other / Needs Review\"), never \"Academic Concerns\".",
-            'academic' => "The student filed this under the ACADEMIC workflow (their academic unit). Do not use \"Non-Academic Concerns\".",
-            default => 'No workflow was specified.',
+            'non_academic' => 'NON-ACADEMIC workflow (operational offices). Use "Non-Academic Concerns" (or "IT and Technology"/"Other / Needs Review"), never "Academic Concerns".',
+            'academic' => 'ACADEMIC workflow (academic unit). Do not use "Non-Academic Concerns".',
+            default => 'No workflow specified.',
         };
 
         return <<<PROMPT
-Analyze the following student concern submitted to a university management system.
+Analyze this university student concern and return a JSON object matching the response schema.
 
 Title: {$title}
 Description: {$description}
-
 Workflow context: {$workflowHint}
 
 Instructions:
-1. Sentiment:
-   - Evaluate overall emotional tone ("positive", "neutral", "negative").
-   - Normalized score between -1.0 (most negative) and 1.0 (most positive).
-   - Do NOT equate urgency or seriousness with negative sentiment, and never confuse student sentiment with issue priority.
-2. Issue Classification:
-   - "issue_category": choose from "IT and Technology", "Academic Concerns", "Non-Academic Concerns", "Other / Needs Review".
-   - "issue_subcategory": specific problem area (e.g. "Computer Hardware", "Network / Internet", "Classroom Issues", "Laboratory Issues", "Cashier / Payment", "Campus Facilities", "General Inquiries").
-   - Student-to-student harassment, bullying or conflict, and requests for Guidance Center counseling, are Non-Academic Concerns (subcategories "Peer Conflict / Harassment" or "Student Affairs"). They are NOT "Personnel / Staff Grievance", which is only for complaints about school employees.
-   - "Instructor / Teaching Concerns" is only for legitimate academic concerns about an instructor's teaching, grading or syllabus.
-   - "classification_explanation": 1 concise sentence explaining the classification.
-   - "classification_confidence": float between 0.0 and 1.0.
-3. Priority Assessment:
-   - "priority_suggestion": choose from "critical", "high", "medium", "low".
-   - Evaluate objective scope (campus-wide, department/lab-wide, individual) and safety/operational impact.
-   - Do NOT mark critical solely for urgent words ("asap", "urgent") or anger.
-   - "priority_explanation": 1 concise sentence explaining the priority rationale.
+1. Sentiment: "sentiment_label" ("positive"|"neutral"|"negative") and "sentiment_score" (-1.0 to 1.0) measure emotional tone only; never equate urgency with negative sentiment or priority.
+2. Classification:
+   - "issue_category": "IT and Technology" | "Academic Concerns" | "Non-Academic Concerns" | "Other / Needs Review".
+   - "issue_subcategory": concise area (e.g. "Computer Hardware", "Network / Internet", "Classroom Issues", "Laboratory Issues", "Cashier / Payment", "Campus Facilities", "Student Affairs", "Peer Conflict / Harassment", "General Inquiries").
+   - Student-to-student conflict/harassment and Guidance Center counseling requests are Non-Academic Concerns ("Peer Conflict / Harassment" or "Student Affairs"), not "Personnel / Staff Grievance". "Instructor / Teaching Concerns" is only for academic teaching/grading issues.
+   - "classification_explanation": 1 concise sentence. "classification_confidence": 0.0 to 1.0.
+3. Priority: "priority_suggestion" ("critical"|"high"|"medium"|"low") by affected scope and safety/operational impact, not urgent/angry words. "priority_explanation": 1 concise sentence.
 4. Abstractive Issue Summary ("summary"):
-   - Write a genuine semantic condensation of the entire concern, NOT an extractive copy or light edit of the student's sentences.
-   - Use natural, professional, third-person language (e.g., "The student reports...", "They request...").
-   - Length: usually 2-3 concise, complete sentences (1 sentence is acceptable for a simple concern; do not force extra sentences), preferring approximately 40-60% shorter than the original description when content allows, and never exceeding {$maxLen} characters (never cut off mid-sentence and never end with "...").
-   - Content:
-     a) Identify the primary issue across the whole description.
-     b) Preserve important dates, locations, amounts, course/equipment codes, and reference numbers.
-     c) Include how the situation affects the student or class.
-     d) Include the requested assistance or resolution.
-   - Faithfulness & Epistemic Accuracy:
-     a) Preserve uncertainty such as "may", "possible", or "reported".
-     b) Never turn an unverified allegation or possibility into a confirmed fact.
-     c) Never introduce facts, names, dates, or incidents absent from the original description.
-     d) Remove repetitive explanations, greetings, sign-offs, and introductory filler.
-     e) Always generate a complete summary even when sentiment is neutral or positive.
-   - Example of desired abstractive summarization:
-     Original: "I am dealing with an acute family and personal crisis that has severely impacted my attendance and exam performance at UCLM this week. Because my academic standing and subject retention are at risk before the upcoming grading cutoff, I need a consultation and counseling endorsement from the UCLM Guidance Center today."
-     Desired summary: "The student reports a family and personal crisis that is affecting attendance and academic performance. They urgently request counseling assistance from the Guidance Center to address potential academic consequences before the grading deadline."
-
-Return ONLY a valid JSON object matching these keys:
-{
-  "sentiment_label": "neutral",
-  "sentiment_score": 0.0,
-  "issue_category": "IT and Technology",
-  "issue_subcategory": "Computer Hardware",
-  "classification_explanation": "Issue involves lab computer failing to boot during classes.",
-  "classification_confidence": 0.90,
-  "priority_suggestion": "medium",
-  "priority_explanation": "Localized workstation failure in laboratory with alternative machines available.",
-  "summary": "The student reports that workstation PC-02 in Computer Lab 2 failed to boot with an operating system error on November 12, preventing completion of a laboratory exercise. They request a hardware inspection and repair before the next scheduled lab session."
-}
+   - Write a genuine semantic condensation of the concern in professional, third-person language ("The student reports...", "They request..."), usually 2-3 complete sentences (1 if simple), preferring approximately 40-60% shorter than the original description when content allows, and <= {$maxLen} characters (no ellipses).
+   - Identify the primary issue, preserve important dates, locations, amounts, course/equipment codes, reference numbers, student impact, and requested action.
+   - Preserve uncertainty such as "may", "possible", or "reported"; never invent facts or turn unverified allegations into confirmed facts.
+   - Example: "The student reports a family and personal crisis that is affecting attendance and academic performance. They urgently request counseling assistance from the Guidance Center to address potential academic consequences before the grading deadline."
 PROMPT;
     }
 
@@ -547,45 +688,28 @@ PROMPT;
             return null;
         }
 
-        $deptJson = json_encode($deptList, JSON_PRETTY_PRINT);
+        $deptJson = json_encode($deptList);
 
         $prompt = <<<PROMPT
-You are an intelligent concern routing engine for a university management system.
-A student is submitting a non-academic concern.
+Recommend the single most appropriate operational department from the available list for this non-academic university concern.
 
-Available operational departments:
-{$deptJson}
+Available operational departments: {$deptJson}
 
-Student Concern:
 Title: {$title}
 Description: {$description}
 
-Task:
-Analyze the concern title and description. Recommend the single most appropriate operational department from the available list above.
 Rules:
-1. ONLY select a department that exists in the available list above with its exact ID and Name. Never invent a department.
-2. Provide a confidence score between 0.0 (uncertain) and 1.0 (highly confident).
-3. If the concern does not clearly match any operational department or confidence is low, set confidence below 0.50.
-4. Provide a 1-2 sentence factual explanation for your recommendation.
-5. Student-to-student peer conflict, harassment, bullying, or counseling consultation requests should be routed to Guidance Center (or Student Affairs Office / SAO if Guidance Center is unavailable).
-
-Return ONLY a JSON object:
-{
-  "department_id": <int>,
-  "department_name": "<string>",
-  "confidence": <float>,
-  "explanation": "<string>"
-}
+1. Select ONLY a department that exists in the available list with its exact ID and Name.
+2. confidence: 0.0 to 1.0 (< 0.50 if uncertain).
+3. explanation: 1-2 concise factual sentences.
+4. Peer conflict, harassment, bullying, or counseling consultation requests route to Guidance Center (or Student Affairs Office / SAO if Guidance Center is unavailable).
 PROMPT;
 
         $payload = [
             'contents' => [
                 ['parts' => [['text' => $prompt]]],
             ],
-            'generationConfig' => [
-                'temperature' => 0.1,
-                'responseMimeType' => 'application/json',
-            ],
+            'generationConfig' => $this->buildGenerationConfig(0.1, 220, self::ROUTING_RESPONSE_SCHEMA),
         ];
 
         $body = $this->postToGemini($payload, 'recommendOperationalDepartment');

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Search, Eye, Filter, FolderOpen } from 'lucide-react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Plus, Search, Eye, FolderOpen, CheckCircle2, X } from 'lucide-react';
 import api from '../api';
 import PageHeader from '../components/PageHeader';
 import StatusBadge from '../components/StatusBadge';
@@ -15,8 +15,21 @@ const StudentConcernsList = () => {
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [submissionNotice, setSubmissionNotice] = useState(null);
   const pageSize = 10;
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (location.state?.submissionSuccess) {
+      setSubmissionNotice({
+        message: location.state.message || 'Concern submitted successfully.',
+        concernId: location.state.concernId || null,
+        targetName: location.state.targetName || null,
+      });
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location, navigate]);
 
   useEffect(() => {
     fetchConcerns();
@@ -78,6 +91,38 @@ const StudentConcernsList = () => {
         ]}
         actions={headerActions}
       />
+
+      {submissionNotice && (
+        <div
+          role="status"
+          className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3.5 rounded-xl text-sm flex items-start justify-between gap-3 shadow-2xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 size={18} className="text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-emerald-950">
+                {submissionNotice.message}
+                {submissionNotice.concernId
+                  ? ` (#REQ-${String(submissionNotice.concernId).padStart(4, '0')})`
+                  : ''}
+              </p>
+              {submissionNotice.targetName && (
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  Routed to: <span className="font-semibold">{submissionNotice.targetName}</span>
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSubmissionNotice(null)}
+            aria-label="Dismiss notification"
+            className="text-emerald-700 hover:text-emerald-950 p-1 rounded-lg hover:bg-emerald-100/70 transition-colors"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="card overflow-hidden">
         {/* Search & Filters */}

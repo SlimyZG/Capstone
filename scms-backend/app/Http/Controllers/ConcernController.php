@@ -37,12 +37,17 @@ class ConcernController extends Controller
      */
     public function recommendRouting(Request $request)
     {
+        $requestStartHr = hrtime(true);
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'required|string|max:10000',
         ]);
 
+        $dbStartHr = hrtime(true);
         $departments = \App\Models\Department::all();
+        $dbMs = round((hrtime(true) - $dbStartHr) / 1e6, 2);
+
         if ($departments->isEmpty()) {
             return response()->json([
                 'recommended_department_id' => null,
@@ -55,30 +60,64 @@ class ConcernController extends Controller
         }
 
         $recommendation = null;
+        $geminiMs = 0.0;
+        $localMs = 0.0;
+        $geminiMetrics = [];
 
         // 1. Attempt recommendation via Gemini AI service
         try {
+            $geminiStartHr = hrtime(true);
             $geminiService = app(\App\Services\GeminiSentimentService::class);
             $recommendation = $geminiService->recommendOperationalDepartment(
                 $validated['title'],
                 $validated['description'],
                 $departments
             );
+            $geminiMs = round((hrtime(true) - $geminiStartHr) / 1e6, 2);
+            $geminiMetrics = method_exists($geminiService, 'getLastCallMetrics')
+                ? $geminiService->getLastCallMetrics()
+                : [];
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Gemini routing recommendation error: ' . $e->getMessage());
         }
 
         // 2. Safe local fallback if Gemini is unavailable, returns null, or fails
         if (!$recommendation) {
+            $localStartHr = hrtime(true);
             $localService = app(\App\Services\LocalSentimentService::class);
             $recommendation = $localService->recommendOperationalDepartment(
                 $validated['title'],
                 $validated['description'],
                 $departments
             );
+            $localMs = round((hrtime(true) - $localStartHr) / 1e6, 2);
         }
 
-        return response()->json($recommendation);
+        $totalMs = round((hrtime(true) - $requestStartHr) / 1e6, 2);
+        $perfMetrics = [
+            'model'            => (string) ($geminiMetrics['model'] ?? config('services.gemini.model', 'gemini-3.8-flash')),
+            'source'           => (string) ($recommendation['source'] ?? 'fallback'),
+            'gemini_attempted' => (bool) ($geminiMetrics['attempted'] ?? false),
+            'gemini_succeeded' => ($recommendation['source'] ?? '') === 'gemini',
+            'tokens_used'      => (int) ($geminiMetrics['total_tokens'] ?? 0),
+            'stage_timings_ms' => [
+                'db_departments_ms' => $dbMs,
+                'gemini_api_ms'     => $geminiMs,
+                'local_fallback_ms' => $localMs,
+                'total_request_ms'  => $totalMs,
+            ],
+        ];
+
+        \Illuminate\Support\Facades\Log::info('SCMS routing recommendation performance', $perfMetrics);
+
+        $recommendation['performance_metrics'] = $perfMetrics;
+
+        return response()
+            ->json($recommendation)
+            ->header(
+                'Server-Timing',
+                sprintf('db;dur=%.2f, gemini;dur=%.2f, local;dur=%.2f, total;dur=%.2f', $dbMs, $geminiMs, $localMs, $totalMs)
+            );
     }
 
     /**
@@ -90,6 +129,8 @@ class ConcernController extends Controller
      */
     public function store(Request $request)
     {
+        $requestStartHr = hrtime(true);
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'required|string',
@@ -98,6 +139,7 @@ class ConcernController extends Controller
             'target_type' => 'nullable|in:department,dean',
             'dept_id' => 'required_if:workflow_type,non_academic|nullable|exists:departments,id',
             'is_anonymous' => 'boolean',
+            'idempotency_key' => 'nullable|string|max:120',
             'attachments.*' => 'nullable|file|mimes:jpeg,png,jpg,gif,webp,mp4,webm,mov,avi,pdf,doc,docx|max:20480',
         ]);
 
@@ -107,7 +149,14 @@ class ConcernController extends Controller
         // Determine routing target based on workflow type
         if ($workflowType === 'academic') {
             // Academic concerns must ALWAYS use the authenticated student's registered academic unit.
-            if (empty($user->academic_unit_id) || !\App\Models\AcademicUnit::where('id', $user->academic_unit_id)->exists()) {
+            if (empty($user->academic_unit_id)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'academic_unit' => ['You do not have a registered academic unit on file. Academic concerns cannot be submitted without an assigned academic unit.'],
+                ]);
+            }
+
+            $assignedUnit = \App\Models\AcademicUnit::find((int) $user->academic_unit_id);
+            if (!$assignedUnit) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'academic_unit' => ['You do not have a registered academic unit on file. Academic concerns cannot be submitted without an assigned academic unit.'],
                 ]);
@@ -115,13 +164,11 @@ class ConcernController extends Controller
 
             // Strictly bind to the authenticated student's registered academic unit
             // Any client-submitted academic_unit_id is intentionally ignored to prevent manipulation
-            $academicUnitId = (int) $user->academic_unit_id;
+            $academicUnitId = (int) $assignedUnit->id;
             $deptId = null;
             $category = 'academic_units';
             $targetType = 'department';
-
-            $assignedUnit = \App\Models\AcademicUnit::find($academicUnitId);
-            $deptOrUnitName = ($assignedUnit ? $assignedUnit->name : 'Academic Unit') . ' Chairperson & Dean Review';
+            $deptOrUnitName = $assignedUnit->name . ' Chairperson & Dean Review';
         } else {
             // For non-academic concerns, link to the student's academic unit to satisfy NOT NULL foreign key constraint
             $academicUnitId = $user->academic_unit_id ?? \App\Models\AcademicUnit::first()?->id ?? 1;
@@ -133,107 +180,324 @@ class ConcernController extends Controller
             $deptOrUnitName = $assignedDept->name;
         }
 
-        $concern = Concern::create([
-            'student_id' => $user->id,
-            'academic_unit_id' => $academicUnitId,
-            'dept_id' => $deptId,
-            'target_type' => $targetType,
-            'title' => $validated['title'],
-            'description' => $validated['description'],
-            'category' => $category,
-            'workflow_type' => $workflowType,
-            'status' => 'pending',
-            'is_anonymous' => $validated['is_anonymous'] ?? false,
-            'submitted_at' => now(),
-            'last_updated' => now(),
-        ]);
+        // Guard against duplicate creation when a student retries after a network hiccup or timeout.
+        // Scoped strictly to an exact content fingerprint (student + workflow + target + title + description)
+        // so genuinely different concerns submitted within 90 seconds are never blocked.
+        $idempotencyKey = isset($validated['idempotency_key']) ? trim((string) $validated['idempotency_key']) : '';
+        $contentFingerprint = hash('sha256', implode('|', [
+            (int) $user->id,
+            $workflowType,
+            (int) $academicUnitId,
+            (int) ($deptId ?? 0),
+            (int) ($validated['is_anonymous'] ?? false),
+            trim($validated['title']),
+            trim($validated['description']),
+        ]));
+
+        $lock = \Illuminate\Support\Facades\Cache::lock("scms:submit_lock:{$contentFingerprint}", 10);
+        $lockAcquired = false;
+        try {
+            $lockAcquired = (bool) $lock->block(3);
+        } catch (\Throwable $le) {
+            $lockAcquired = false;
+        }
+
+        try {
+            $existingRetryConcern = null;
+
+            if ($idempotencyKey !== '') {
+                $cachedConcernId = \Illuminate\Support\Facades\Cache::get("scms:submit_idempotency:{$user->id}:{$idempotencyKey}");
+                if ($cachedConcernId) {
+                    $candidate = Concern::where('concern_id', (int) $cachedConcernId)
+                        ->where('student_id', $user->id)
+                        ->first();
+                    // Verify content matches so a reused idempotency key never masks a modified draft
+                    if (
+                        $candidate
+                        && $candidate->workflow_type === $workflowType
+                        && (int) ($candidate->dept_id ?? 0) === (int) ($deptId ?? 0)
+                        && $candidate->title === $validated['title']
+                        && $candidate->description === $validated['description']
+                    ) {
+                        $existingRetryConcern = $candidate;
+                    }
+                }
+            }
+
+            if (!$existingRetryConcern) {
+                $dupQuery = Concern::where('student_id', $user->id)
+                    ->where('workflow_type', $workflowType)
+                    ->where('academic_unit_id', $academicUnitId)
+                    ->where('status', 'pending')
+                    ->where('title', $validated['title'])
+                    ->where('description', $validated['description'])
+                    ->where('submitted_at', '>=', now()->subSeconds(90));
+
+                if ($deptId === null) {
+                    $dupQuery->whereNull('dept_id');
+                } else {
+                    $dupQuery->where('dept_id', $deptId);
+                }
+
+                $existingRetryConcern = $dupQuery->orderByDesc('concern_id')->first();
+            }
+
+            if ($existingRetryConcern) {
+                // If the previously created concern was interrupted before AI baseline saved, self-heal its local baseline
+                if (empty(trim((string) $existingRetryConcern->ai_summary))) {
+                    try {
+                        $healLocal = app(\App\Services\LocalSentimentService::class)
+                            ->analyzeConcern((string) $existingRetryConcern->title, (string) $existingRetryConcern->description, $workflowType);
+                        $existingRetryConcern->update([
+                            'sentiment_score'            => $healLocal['sentiment_score'],
+                            'sentiment_label'            => $healLocal['sentiment_label'],
+                            'priority'                   => $existingRetryConcern->priority ?: $healLocal['priority_suggestion'],
+                            'ai_priority'                => $healLocal['priority_suggestion'],
+                            'ai_priority_explanation'    => $healLocal['priority_explanation'],
+                            'issue_category'             => $healLocal['issue_category'],
+                            'issue_subcategory'          => $healLocal['issue_subcategory'],
+                            'classification_explanation' => $healLocal['classification_explanation'],
+                            'classification_confidence'  => $healLocal['classification_confidence'],
+                            'ai_summary'                 => $healLocal['summary'],
+                            'ai_status'                  => 'complete',
+                        ]);
+                    } catch (\Throwable $he) {
+                        \Illuminate\Support\Facades\Log::warning('Self-heal on retry duplicate check failed: ' . $he->getMessage());
+                    }
+                }
+
+                $freshExisting = $existingRetryConcern->fresh(['academicUnit', 'department', 'student']);
+                $freshExisting->makeHidden(self::STUDENT_HIDDEN_FIELDS);
+                try {
+                    $freshExisting->prediction = app(\App\Services\ResolutionPredictionService::class)->predictForStudent($freshExisting);
+                } catch (\Throwable $pe) {
+                    $freshExisting->prediction = null;
+                }
+
+                return response()->json([
+                    'message'      => 'Concern submitted successfully.',
+                    'concern'      => $freshExisting,
+                    'deduplicated' => true,
+                ], 201);
+            }
+
+            $validationAndRoutingMs = round((hrtime(true) - $requestStartHr) / 1e6, 2);
+
+            // Phase 1 AI Analysis: Compute deterministic LocalSentimentService baseline FIRST (~6ms)
+            // so Concern::create() always persists a complete baseline summary, category, priority, and sentiment
+            // before any external Gemini HTTP call is attempted.
+            $localAnalysisMs = 0.0;
+            $localResult = null;
+            try {
+                $localStartHr = hrtime(true);
+                $localService = app(\App\Services\LocalSentimentService::class);
+                $localResult = $localService->analyzeConcern($validated['title'], $validated['description'], $workflowType);
+                $localAnalysisMs = round((hrtime(true) - $localStartHr) / 1e6, 2);
+            } catch (\Throwable $le) {
+                \Illuminate\Support\Facades\Log::error('Local baseline analysis failed prior to create: ' . $le->getMessage());
+            }
+
+            $dbCreateStartHr = hrtime(true);
+
+            // Note: Concern::create() is NOT wrapped in a try-catch so genuine database creation failures (Case B)
+            // properly abort and return an error response without falsely claiming successful submission.
+            $concern = Concern::create([
+                'student_id'                 => $user->id,
+                'academic_unit_id'           => $academicUnitId,
+                'dept_id'                    => $deptId,
+                'target_type'                => $targetType,
+                'title'                      => $validated['title'],
+                'description'                => $validated['description'],
+                'category'                   => $category,
+                'workflow_type'              => $workflowType,
+                'status'                     => 'pending',
+                'is_anonymous'               => $validated['is_anonymous'] ?? false,
+                'sentiment_score'            => $localResult['sentiment_score'] ?? null,
+                'sentiment_label'            => $localResult['sentiment_label'] ?? null,
+                'priority'                   => $localResult['priority_suggestion'] ?? 'medium',
+                'ai_priority'                => $localResult['priority_suggestion'] ?? 'medium',
+                'ai_priority_explanation'    => $localResult['priority_explanation'] ?? null,
+                'is_priority_overridden'     => false,
+                'issue_category'             => $localResult['issue_category'] ?? null,
+                'issue_subcategory'          => $localResult['issue_subcategory'] ?? null,
+                'classification_explanation' => $localResult['classification_explanation'] ?? null,
+                'classification_confidence'  => $localResult['classification_confidence'] ?? null,
+                'ai_summary'                 => $localResult['summary'] ?? null,
+                'ai_status'                  => !empty($localResult['summary']) ? 'complete' : 'failed',
+                'submitted_at'               => now(),
+                'last_updated'               => now(),
+            ]);
+
+            if ($idempotencyKey !== '') {
+                \Illuminate\Support\Facades\Cache::put(
+                    "scms:submit_idempotency:{$user->id}:{$idempotencyKey}",
+                    (int) $concern->concern_id,
+                    600
+                );
+            }
+        } finally {
+            if ($lockAcquired) {
+                try {
+                    $lock->release();
+                } catch (\Throwable $_) {
+                }
+            }
+        }
 
         $attachmentPaths = [];
         if ($request->hasFile('attachments')) {
-            foreach (array_values($request->file('attachments')) as $idx => $file) {
-                $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin');
-                $origName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
-                $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $origName);
-                $safeName = substr(trim($safeName, '_.-') ?: 'attachment', 0, 60);
-                $filename = sprintf('att_%d_%d_%s_%s.%s', $concern->concern_id, $idx, uniqid(), $safeName, $ext);
-                $path = $file->storeAs("attachments/{$concern->concern_id}", $filename, 'local');
-                $attachmentPaths[] = $path;
+            try {
+                foreach (array_values($request->file('attachments')) as $idx => $file) {
+                    $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin');
+                    $origName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+                    $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $origName);
+                    $safeName = substr(trim($safeName, '_.-') ?: 'attachment', 0, 60);
+                    $filename = sprintf('att_%d_%d_%s_%s.%s', $concern->concern_id, $idx, uniqid(), $safeName, $ext);
+                    $path = $file->storeAs("attachments/{$concern->concern_id}", $filename, 'local');
+                    $attachmentPaths[] = $path;
+                }
+                $concern->update(['attachments' => $attachmentPaths]);
+            } catch (\Throwable $ae) {
+                \Illuminate\Support\Facades\Log::warning('Attachment storage failed after concern creation: ' . $ae->getMessage());
             }
-            $concern->update(['attachments' => $attachmentPaths]);
         }
 
         // Create initial routing entry with precise initial action label
         $action = $workflowType === 'academic' ? 'submitted_academic' : 'submitted_non_academic';
-        
-        ConcernRouting::create([
-            'concern_id' => $concern->concern_id,
-            'action' => $action,
-            'performed_by' => $user->id,
-            'notes' => "Concern submitted by student and routed to {$deptOrUnitName}.",
-        ]);
-
-        // Run AI Sentiment Analysis immediately (synchronous)
-        // LocalSentimentService always runs for priority + summary derivation.
-        // GeminiSentimentService overrides sentiment_score and sentiment_label when available.
         try {
-            $localService  = app(\App\Services\LocalSentimentService::class);
-            $localResult   = $localService->analyzeConcern($concern->title, $concern->description, $workflowType);
-
-            $geminiService = app(\App\Services\GeminiSentimentService::class);
-            $geminiResult  = $geminiService->analyzeConcern($concern->title, $concern->description, $workflowType);
-
-            // Use Gemini values when available; record non-zero token usage only when Gemini generated the summary
-            $sentimentScore            = $geminiResult['sentiment_score'] ?? $localResult['sentiment_score'];
-            $sentimentLabel            = $geminiResult['sentiment_label'] ?? $localResult['sentiment_label'];
-            $aiPriority                = $geminiResult['priority_suggestion'] ?? $localResult['priority_suggestion'];
-            $aiPriorityExplanation     = $geminiResult['priority_explanation'] ?? $localResult['priority_explanation'];
-            $issueCategory             = $geminiResult['issue_category'] ?? $localResult['issue_category'];
-            // Keep category and subcategory paired: if Gemini supplied the category, never mix in a
-            // local subcategory that may belong to a different category.
-            $issueSubcategory          = isset($geminiResult['issue_category'])
-                ? ($geminiResult['issue_subcategory'] ?? null)
-                : $localResult['issue_subcategory'];
-            $classificationExplanation = $geminiResult['classification_explanation'] ?? $localResult['classification_explanation'];
-            $classificationConfidence  = $geminiResult['classification_confidence'] ?? $localResult['classification_confidence'];
-            $rawGeminiSummary          = isset($geminiResult['summary']) && is_string($geminiResult['summary'])
-                ? trim($geminiResult['summary'])
-                : '';
-            $hasGeminiSummary          = $rawGeminiSummary !== ''
-                && !\App\Support\SummaryTextHelper::isVerbatimOrNearCopy($rawGeminiSummary, (string) $concern->description);
-            $aiSummary                 = $hasGeminiSummary ? $rawGeminiSummary : $localResult['summary'];
-            $tokensUsed                = $hasGeminiSummary ? (int) ($geminiResult['api_tokens_used'] ?? 0) : 0;
-
-            $concern->update([
-                'sentiment_score'            => $sentimentScore,
-                'sentiment_label'            => $sentimentLabel,
-                'priority'                   => $aiPriority,
-                'ai_priority'                => $aiPriority,
-                'ai_priority_explanation'    => $aiPriorityExplanation,
-                'is_priority_overridden'     => false,
-                'issue_category'             => $issueCategory,
-                'issue_subcategory'          => $issueSubcategory,
-                'classification_explanation' => $classificationExplanation,
-                'classification_confidence'  => $classificationConfidence,
-                'ai_summary'                 => $aiSummary,
-                'ai_status'                  => 'complete',
+            ConcernRouting::create([
+                'concern_id' => $concern->concern_id,
+                'action' => $action,
+                'performed_by' => $user->id,
+                'notes' => "Concern submitted by student and routed to {$deptOrUnitName}.",
             ]);
-
-            \Illuminate\Support\Facades\DB::table('sentiment_logs')->insert([
-                'concern_id'         => $concern->concern_id,
-                'raw_text_analyzed'  => "Title: {$concern->title}\nDescription: {$concern->description}",
-                'sentiment_score'    => $sentimentScore,
-                'sentiment_label'    => $sentimentLabel,
-                'priority_suggestion' => $aiPriority,
-                'ai_summary'         => $aiSummary,
-                'api_tokens_used'    => $tokensUsed,
-                'analyzed_at'        => now(),
-                'created_at'         => now(),
-                'updated_at'         => now(),
-            ]);
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Sentiment analysis failed: ' . $e->getMessage());
-            $concern->update(['ai_status' => 'failed']);
+        } catch (\Throwable $cre) {
+            \Illuminate\Support\Facades\Log::warning('ConcernRouting creation warning: ' . $cre->getMessage());
         }
+
+        $dbCreateMs = round((hrtime(true) - $dbCreateStartHr) / 1e6, 2);
+
+        // Phase 2 AI Analysis: Attempt Gemini enhancement inside an isolated \Throwable-safe boundary.
+        // Because the LocalSentimentService baseline is already saved on $concern, any Gemini failure or timeout
+        // will never leave the concern without an AI summary or cause submission to return an HTTP error.
+        $geminiApiMs = 0.0;
+        $tokensUsed = 0;
+        $aiMode = 'local_only';
+        $geminiMetrics = [];
+        $asyncSubmissionEnabled = filter_var(config('services.gemini.async_submission', false), FILTER_VALIDATE_BOOLEAN);
+        $shouldDeferGemini = false;
+        $geminiAttempted = false;
+        $geminiFailed = false;
+
+        try {
+            $geminiService = app(\App\Services\GeminiSentimentService::class);
+            $geminiAvailable = method_exists($geminiService, 'isAvailable') && $geminiService->isAvailable();
+
+            if ($asyncSubmissionEnabled && $geminiAvailable) {
+                $shouldDeferGemini = true;
+                $aiMode = 'async_deferred';
+                $geminiResult = null;
+                $concern->update(['ai_status' => 'processing']);
+            } else {
+                $geminiAttempted = $geminiAvailable;
+                $geminiStartHr = hrtime(true);
+                $geminiResult  = $geminiService->analyzeConcern($concern->title, $concern->description, $workflowType);
+                $geminiApiMs   = round((hrtime(true) - $geminiStartHr) / 1e6, 2);
+                $geminiMetrics = method_exists($geminiService, 'getLastCallMetrics')
+                    ? $geminiService->getLastCallMetrics()
+                    : [];
+                $aiMode = $geminiAvailable ? 'sync_gemini' : 'local_only';
+                if ($geminiAvailable && $geminiResult === null) {
+                    $geminiFailed = true;
+                }
+            }
+
+            if (is_array($localResult) || is_array($geminiResult)) {
+                $sentimentScore            = $geminiResult['sentiment_score'] ?? ($localResult['sentiment_score'] ?? 0.0);
+                $sentimentLabel            = $geminiResult['sentiment_label'] ?? ($localResult['sentiment_label'] ?? 'neutral');
+                $aiPriority                = $geminiResult['priority_suggestion'] ?? ($localResult['priority_suggestion'] ?? 'medium');
+                $aiPriorityExplanation     = $geminiResult['priority_explanation'] ?? ($localResult['priority_explanation'] ?? null);
+                $issueCategory             = $geminiResult['issue_category'] ?? ($localResult['issue_category'] ?? null);
+                $issueSubcategory          = isset($geminiResult['issue_category'])
+                    ? ($geminiResult['issue_subcategory'] ?? null)
+                    : ($localResult['issue_subcategory'] ?? null);
+                $classificationExplanation = $geminiResult['classification_explanation'] ?? ($localResult['classification_explanation'] ?? null);
+                $classificationConfidence  = $geminiResult['classification_confidence'] ?? ($localResult['classification_confidence'] ?? null);
+                $rawGeminiSummary          = isset($geminiResult['summary']) && is_string($geminiResult['summary'])
+                    ? trim($geminiResult['summary'])
+                    : '';
+                $hasGeminiSummary          = $rawGeminiSummary !== ''
+                    && !\App\Support\SummaryTextHelper::isVerbatimOrNearCopy($rawGeminiSummary, (string) $concern->description);
+                $aiSummary                 = $hasGeminiSummary ? $rawGeminiSummary : ($localResult['summary'] ?? null);
+                $tokensUsed                = $hasGeminiSummary ? (int) ($geminiResult['api_tokens_used'] ?? 0) : 0;
+
+                if ($geminiAvailable && !$shouldDeferGemini && !$hasGeminiSummary) {
+                    $geminiFailed = true;
+                }
+
+                $finalAiStatus = $shouldDeferGemini
+                    ? 'processing'
+                    : (!empty($aiSummary) ? 'complete' : 'failed');
+
+                $concern->update([
+                    'sentiment_score'            => $sentimentScore,
+                    'sentiment_label'            => $sentimentLabel,
+                    'priority'                   => $aiPriority,
+                    'ai_priority'                => $aiPriority,
+                    'ai_priority_explanation'    => $aiPriorityExplanation,
+                    'is_priority_overridden'     => false,
+                    'issue_category'             => $issueCategory,
+                    'issue_subcategory'          => $issueSubcategory,
+                    'classification_explanation' => $classificationExplanation,
+                    'classification_confidence'  => $classificationConfidence,
+                    'ai_summary'                 => $aiSummary,
+                    'ai_status'                  => $finalAiStatus,
+                ]);
+
+                \Illuminate\Support\Facades\DB::table('sentiment_logs')->insert([
+                    'concern_id'          => $concern->concern_id,
+                    'raw_text_analyzed'   => "Title: {$concern->title}\nDescription: {$concern->description}",
+                    'sentiment_score'     => $sentimentScore,
+                    'sentiment_label'     => $sentimentLabel,
+                    'priority_suggestion' => $aiPriority,
+                    'ai_summary'          => $aiSummary,
+                    'api_tokens_used'     => $tokensUsed,
+                    'analyzed_at'         => now(),
+                    'created_at'          => now(),
+                    'updated_at'          => now(),
+                ]);
+            }
+        } catch (\Throwable $e) {
+            $geminiFailed = true;
+            \Illuminate\Support\Facades\Log::error('Sentiment analysis failed after concern creation: ' . $e->getMessage(), [
+                'concern_id' => $concern->concern_id,
+                'exception'  => class_basename($e),
+            ]);
+            // Keep local baseline summary if present; only mark failed if summary is genuinely empty
+            $hasBaselineSummary = !empty($concern->ai_summary);
+            $concern->update([
+                'ai_status' => $hasBaselineSummary ? 'complete' : 'failed',
+            ]);
+            if ($hasBaselineSummary && is_array($localResult)) {
+                try {
+                    \Illuminate\Support\Facades\DB::table('sentiment_logs')->insert([
+                        'concern_id'          => $concern->concern_id,
+                        'raw_text_analyzed'   => "Title: {$concern->title}\nDescription: {$concern->description}",
+                        'sentiment_score'     => $localResult['sentiment_score'] ?? 0.0,
+                        'sentiment_label'     => $localResult['sentiment_label'] ?? 'neutral',
+                        'priority_suggestion' => $localResult['priority_suggestion'] ?? 'medium',
+                        'ai_summary'          => $concern->ai_summary,
+                        'api_tokens_used'     => 0,
+                        'analyzed_at'         => now(),
+                        'created_at'          => now(),
+                        'updated_at'          => now(),
+                    ]);
+                } catch (\Throwable $_) {
+                }
+            }
+        }
+
+        $dbFinalizeStartHr = hrtime(true);
 
         // Notify assigned department staff
         try {
@@ -266,22 +530,80 @@ class ConcernController extends Controller
             \Illuminate\Support\Facades\Log::warning('Recurrence detection failed: ' . $re->getMessage());
         }
 
-        if ($concern->fresh()->priority === 'critical') {
+        $freshConcern = $concern->fresh(['academicUnit', 'department', 'student']);
+        if ($freshConcern && $freshConcern->priority === 'critical') {
             try {
-                \App\Notifications\ConcernWorkflowNotification::sendCriticalConcernNotification($concern->fresh(), 'Initial Submission');
+                \App\Notifications\ConcernWorkflowNotification::sendCriticalConcernNotification($freshConcern, 'Initial Submission');
             } catch (\Throwable $ce) {
                 \Illuminate\Support\Facades\Log::warning('Critical concern notification failed: ' . $ce->getMessage());
             }
         }
 
-        $freshConcern = $concern->fresh(['academicUnit', 'department', 'student']);
-        $freshConcern->makeHidden(self::STUDENT_HIDDEN_FIELDS);
-        $freshConcern->prediction = app(\App\Services\ResolutionPredictionService::class)->predictForStudent($freshConcern);
+        if ($shouldDeferGemini) {
+            try {
+                \App\Jobs\AnalyzeConcernAiJob::dispatchAfterResponse((int) $concern->concern_id);
+            } catch (\Throwable $je) {
+                \Illuminate\Support\Facades\Log::warning('Async AI job dispatch warning: ' . $je->getMessage());
+            }
+        }
 
-        return response()->json([
-            'message' => 'Concern submitted successfully.',
-            'concern' => $freshConcern,
-        ], 201);
+        $freshConcern->makeHidden(self::STUDENT_HIDDEN_FIELDS);
+        try {
+            $freshConcern->prediction = app(\App\Services\ResolutionPredictionService::class)->predictForStudent($freshConcern);
+        } catch (\Throwable $pe) {
+            $freshConcern->prediction = null;
+        }
+
+        $dbFinalizeMs = round((hrtime(true) - $dbFinalizeStartHr) / 1e6, 2);
+        $totalRequestMs = round((hrtime(true) - $requestStartHr) / 1e6, 2);
+
+        $performanceMetrics = [
+            'concern_id'       => (int) $concern->concern_id,
+            'workflow_type'    => $workflowType,
+            'ai_mode'          => $aiMode,
+            'model'            => (string) ($geminiMetrics['model'] ?? config('services.gemini.model', 'gemini-3.8-flash')),
+            'gemini_attempted' => (bool) ($geminiMetrics['attempted'] ?? $geminiAttempted),
+            'gemini_succeeded' => $tokensUsed > 0,
+            'gemini_fallback'  => $geminiFailed,
+            'tokens_used'      => $tokensUsed,
+            'stage_timings_ms' => [
+                'validation_and_routing_ms' => $validationAndRoutingMs,
+                'db_create_ms'              => $dbCreateMs,
+                'local_analysis_ms'         => $localAnalysisMs,
+                'gemini_api_ms'             => $geminiApiMs,
+                'db_finalize_ms'            => $dbFinalizeMs,
+                'total_request_ms'          => $totalRequestMs,
+            ],
+        ];
+
+        \Illuminate\Support\Facades\Log::info('SCMS concern submission performance', $performanceMetrics);
+
+        return response()
+            ->json([
+                'message'             => 'Concern submitted successfully.',
+                'concern'             => $freshConcern,
+                'ai_fallback_used'    => $geminiFailed,
+                'performance_metrics' => [
+                    'ai_mode'          => $aiMode,
+                    'model'            => $performanceMetrics['model'],
+                    'gemini_attempted' => $performanceMetrics['gemini_attempted'],
+                    'gemini_succeeded' => $performanceMetrics['gemini_succeeded'],
+                    'gemini_fallback'  => $geminiFailed,
+                    'stage_timings_ms' => $performanceMetrics['stage_timings_ms'],
+                ],
+            ], 201)
+            ->header(
+                'Server-Timing',
+                sprintf(
+                    'validation;dur=%.2f, db_create;dur=%.2f, local_ai;dur=%.2f, gemini_ai;dur=%.2f, db_finalize;dur=%.2f, total;dur=%.2f',
+                    $validationAndRoutingMs,
+                    $dbCreateMs,
+                    $localAnalysisMs,
+                    $geminiApiMs,
+                    $dbFinalizeMs,
+                    $totalRequestMs
+                )
+            );
     }
 
     /**
@@ -364,65 +686,89 @@ class ConcernController extends Controller
             'notes' => 'Concern edited by student.',
         ]);
 
-        // Re-run AI Sentiment Analysis
+        // Re-run AI Sentiment Analysis (Two-Phase: Local baseline first, then isolated Gemini enhancement)
+        $localResult = null;
         try {
-            $localService  = app(\App\Services\LocalSentimentService::class);
-            $localResult   = $localService->analyzeConcern($concern->title, $concern->description, $workflowType);
+            $localService = app(\App\Services\LocalSentimentService::class);
+            $localResult  = $localService->analyzeConcern($concern->title, $concern->description, $workflowType);
 
+            $baselineUpdate = [
+                'sentiment_score'            => $localResult['sentiment_score'],
+                'sentiment_label'            => $localResult['sentiment_label'],
+                'ai_priority'                => $localResult['priority_suggestion'],
+                'ai_priority_explanation'    => $localResult['priority_explanation'],
+                'issue_category'             => $localResult['issue_category'],
+                'issue_subcategory'          => $localResult['issue_subcategory'],
+                'classification_explanation' => $localResult['classification_explanation'],
+                'classification_confidence'  => $localResult['classification_confidence'],
+                'ai_summary'                 => $localResult['summary'],
+                'ai_status'                  => !empty($localResult['summary']) ? 'complete' : 'failed',
+            ];
+            if (!$concern->is_priority_overridden) {
+                $baselineUpdate['priority'] = $localResult['priority_suggestion'];
+            }
+            $concern->update($baselineUpdate);
+        } catch (\Throwable $le) {
+            \Illuminate\Support\Facades\Log::error('Local baseline analysis failed during edit: ' . $le->getMessage());
+        }
+
+        try {
             $geminiService = app(\App\Services\GeminiSentimentService::class);
             $geminiResult  = $geminiService->analyzeConcern($concern->title, $concern->description, $workflowType);
 
-            $sentimentScore            = $geminiResult['sentiment_score'] ?? $localResult['sentiment_score'];
-            $sentimentLabel            = $geminiResult['sentiment_label'] ?? $localResult['sentiment_label'];
-            $aiPriority                = $geminiResult['priority_suggestion'] ?? $localResult['priority_suggestion'];
-            $aiPriorityExplanation     = $geminiResult['priority_explanation'] ?? $localResult['priority_explanation'];
-            $issueCategory             = $geminiResult['issue_category'] ?? $localResult['issue_category'];
-            $issueSubcategory          = isset($geminiResult['issue_category'])
-                ? ($geminiResult['issue_subcategory'] ?? null)
-                : $localResult['issue_subcategory'];
-            $classificationExplanation = $geminiResult['classification_explanation'] ?? $localResult['classification_explanation'];
-            $classificationConfidence  = $geminiResult['classification_confidence'] ?? $localResult['classification_confidence'];
-            $rawGeminiSummary          = isset($geminiResult['summary']) && is_string($geminiResult['summary'])
-                ? trim($geminiResult['summary'])
-                : '';
-            $hasGeminiSummary          = $rawGeminiSummary !== ''
-                && !\App\Support\SummaryTextHelper::isVerbatimOrNearCopy($rawGeminiSummary, (string) $concern->description);
-            $aiSummary                 = $hasGeminiSummary ? $rawGeminiSummary : $localResult['summary'];
-            $tokensUsed                = $hasGeminiSummary ? (int) ($geminiResult['api_tokens_used'] ?? 0) : 0;
+            if (is_array($localResult) || is_array($geminiResult)) {
+                $sentimentScore            = $geminiResult['sentiment_score'] ?? ($localResult['sentiment_score'] ?? 0.0);
+                $sentimentLabel            = $geminiResult['sentiment_label'] ?? ($localResult['sentiment_label'] ?? 'neutral');
+                $aiPriority                = $geminiResult['priority_suggestion'] ?? ($localResult['priority_suggestion'] ?? 'medium');
+                $aiPriorityExplanation     = $geminiResult['priority_explanation'] ?? ($localResult['priority_explanation'] ?? null);
+                $issueCategory             = $geminiResult['issue_category'] ?? ($localResult['issue_category'] ?? null);
+                $issueSubcategory          = isset($geminiResult['issue_category'])
+                    ? ($geminiResult['issue_subcategory'] ?? null)
+                    : ($localResult['issue_subcategory'] ?? null);
+                $classificationExplanation = $geminiResult['classification_explanation'] ?? ($localResult['classification_explanation'] ?? null);
+                $classificationConfidence  = $geminiResult['classification_confidence'] ?? ($localResult['classification_confidence'] ?? null);
+                $rawGeminiSummary          = isset($geminiResult['summary']) && is_string($geminiResult['summary'])
+                    ? trim($geminiResult['summary'])
+                    : '';
+                $hasGeminiSummary          = $rawGeminiSummary !== ''
+                    && !\App\Support\SummaryTextHelper::isVerbatimOrNearCopy($rawGeminiSummary, (string) $concern->description);
+                $aiSummary                 = $hasGeminiSummary ? $rawGeminiSummary : ($localResult['summary'] ?? null);
+                $tokensUsed                = $hasGeminiSummary ? (int) ($geminiResult['api_tokens_used'] ?? 0) : 0;
 
-            $updateData = [
-                'sentiment_score'            => $sentimentScore,
-                'sentiment_label'            => $sentimentLabel,
-                'ai_priority'                => $aiPriority,
-                'ai_priority_explanation'    => $aiPriorityExplanation,
-                'issue_category'             => $issueCategory,
-                'issue_subcategory'          => $issueSubcategory,
-                'classification_explanation' => $classificationExplanation,
-                'classification_confidence'  => $classificationConfidence,
-                'ai_summary'                 => $aiSummary,
-                'ai_status'                  => 'complete',
-            ];
+                $updateData = [
+                    'sentiment_score'            => $sentimentScore,
+                    'sentiment_label'            => $sentimentLabel,
+                    'ai_priority'                => $aiPriority,
+                    'ai_priority_explanation'    => $aiPriorityExplanation,
+                    'issue_category'             => $issueCategory,
+                    'issue_subcategory'          => $issueSubcategory,
+                    'classification_explanation' => $classificationExplanation,
+                    'classification_confidence'  => $classificationConfidence,
+                    'ai_summary'                 => $aiSummary,
+                    'ai_status'                  => !empty($aiSummary) ? 'complete' : 'failed',
+                ];
 
-            // Protect effective priority from silent AI reanalysis erasure if it was manually overridden
-            if (!$concern->is_priority_overridden) {
-                $updateData['priority'] = $aiPriority;
+                // Protect effective priority from silent AI reanalysis erasure if it was manually overridden
+                if (!$concern->is_priority_overridden) {
+                    $updateData['priority'] = $aiPriority;
+                }
+
+                $concern->update($updateData);
+
+                \Illuminate\Support\Facades\DB::table('sentiment_logs')->insert([
+                    'concern_id'          => $concern->concern_id,
+                    'raw_text_analyzed'   => "Title: {$concern->title}\nDescription: {$concern->description}",
+                    'sentiment_score'     => $sentimentScore,
+                    'sentiment_label'     => $sentimentLabel,
+                    'priority_suggestion' => $aiPriority,
+                    'ai_summary'          => $aiSummary,
+                    'api_tokens_used'     => $tokensUsed,
+                    'analyzed_at'         => now(),
+                    'created_at'          => now(),
+                    'updated_at'          => now(),
+                ]);
             }
-
-            $concern->update($updateData);
-
-            \Illuminate\Support\Facades\DB::table('sentiment_logs')->insert([
-                'concern_id'          => $concern->concern_id,
-                'raw_text_analyzed'   => "Title: {$concern->title}\nDescription: {$concern->description}",
-                'sentiment_score'     => $sentimentScore,
-                'sentiment_label'     => $sentimentLabel,
-                'priority_suggestion' => $aiPriority,
-                'ai_summary'          => $aiSummary,
-                'api_tokens_used'     => $tokensUsed,
-                'analyzed_at'         => now(),
-                'created_at'          => now(),
-                'updated_at'          => now(),
-            ]);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::error('Sentiment analysis failed during edit: ' . $e->getMessage());
         }
 

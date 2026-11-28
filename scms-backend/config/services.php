@@ -53,11 +53,15 @@ return [
     */
 
     'gemini' => [
-        'enabled'     => filter_var(env('GEMINI_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
-        'api_key'     => env('GEMINI_API_KEY', ''),
-        'model'       => env('GEMINI_MODEL', 'gemini-3.8-flash'),
-        'timeout'     => (int) env('GEMINI_TIMEOUT', 35),
-        'max_retries' => (int) env('GEMINI_MAX_RETRIES', 1),
+        'enabled'           => filter_var(env('GEMINI_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'api_key'           => env('GEMINI_API_KEY', ''),
+        'model'             => env('GEMINI_MODEL', 'gemini-3.8-flash'),
+        'timeout'           => (int) env('GEMINI_TIMEOUT', 12),
+        'connect_timeout'   => (int) env('GEMINI_CONNECT_TIMEOUT', 5),
+        'max_retries'       => (int) env('GEMINI_MAX_RETRIES', 1),
+        'thinking_level'    => env('GEMINI_THINKING_LEVEL', 'low'),
+        'max_output_tokens' => (int) env('GEMINI_MAX_OUTPUT_TOKENS', 500),
+        'async_submission'  => filter_var(env('GEMINI_ASYNC_SUBMISSION', false), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'anthropic' => [

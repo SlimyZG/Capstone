@@ -249,10 +249,12 @@ const DeanConcernDetails = () => {
         {/* Left Column: Details + Communication */}
         <div className="lg:col-span-2 space-y-6">
           
-          {/* AI Issue Summary if present */}
-          {concern.ai_summary && (
-            <AiSummaryCard summary={concern.ai_summary} metadata={concern.ai_metadata} />
-          )}
+          {/* AI Issue Summary */}
+          <AiSummaryCard
+            summary={concern.ai_summary}
+            metadata={concern.ai_metadata}
+            showStatusWhenEmpty={true}
+          />
 
           {/* Concern Description */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">

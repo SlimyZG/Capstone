@@ -223,9 +223,11 @@ const DeptStaffConcernDetails = () => {
         <div className="lg:col-span-2 space-y-6">
 
           {/* AI Summary Card */}
-          {concern.ai_summary && (
-            <AiSummaryCard summary={concern.ai_summary} metadata={concern.ai_metadata} />
-          )}
+          <AiSummaryCard
+            summary={concern.ai_summary}
+            metadata={concern.ai_metadata}
+            showStatusWhenEmpty={true}
+          />
 
           {/* Original Request Details */}
           <div className="card">
