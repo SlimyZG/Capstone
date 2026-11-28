@@ -65,8 +65,11 @@ const StudentLayout = () => {
   return (
     <div className="min-h-screen bg-[#f8fafc] flex">
       {/* Desktop Sidebar */}
-      <aside className="w-64 bg-white border-r border-slate-200 flex-col hidden md:flex shrink-0">
-        <div className="p-6 border-b border-slate-100">
+      <aside
+        aria-label="Student Sidebar Navigation"
+        className="fixed top-0 left-0 h-dvh w-64 bg-white border-r border-slate-200 flex-col hidden md:flex shrink-0 z-30"
+      >
+        <div className="p-6 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 bg-[#1e3a8a] text-white rounded-lg flex items-center justify-center font-bold text-sm shrink-0 shadow-xs">
               <GraduationCap size={20} />
@@ -78,11 +81,11 @@ const StudentLayout = () => {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-4">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4">
           {renderNavLinks()}
         </nav>
 
-        <div className="p-4 border-t border-slate-200">
+        <div className="mt-auto shrink-0 p-4 border-t border-slate-200">
           <div className="flex items-center gap-3 px-3 py-2 mb-2">
             <div className="h-8 w-8 rounded-full bg-blue-100 text-[#1e3a8a] flex items-center justify-center font-bold text-xs shrink-0">
               {initials}
@@ -111,10 +114,10 @@ const StudentLayout = () => {
       )}
 
       {/* Mobile Drawer Sidebar */}
-      <aside className={`fixed inset-y-0 left-0 w-64 bg-white border-r border-slate-200 z-50 flex flex-col md:hidden transform transition-transform duration-200 ease-in-out ${
+      <aside className={`fixed inset-y-0 left-0 h-dvh w-64 bg-white border-r border-slate-200 z-50 flex flex-col md:hidden transform transition-transform duration-200 ease-in-out ${
         mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
       }`}>
-        <div className="p-5 flex items-center justify-between border-b border-slate-100">
+        <div className="p-5 flex items-center justify-between border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 bg-[#1e3a8a] text-white rounded-lg flex items-center justify-center font-bold text-sm shrink-0">
               <GraduationCap size={18} />
@@ -133,11 +136,11 @@ const StudentLayout = () => {
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4">
           {renderNavLinks(() => setMobileMenuOpen(false))}
         </nav>
 
-        <div className="p-4 border-t border-slate-200">
+        <div className="mt-auto shrink-0 p-4 border-t border-slate-200">
           <button 
             onClick={handleLogout}
             className="flex items-center w-full px-3 py-2 text-sm font-semibold text-slate-600 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
@@ -149,7 +152,7 @@ const StudentLayout = () => {
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 flex flex-col min-w-0 md:ml-64">
         {/* Top Header */}
         <header className="h-16 border-b border-slate-200 flex items-center justify-between px-4 sm:px-6 bg-white sticky top-0 z-30 shadow-2xs">
           <div className="flex items-center gap-3">

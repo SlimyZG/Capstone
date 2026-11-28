@@ -236,7 +236,7 @@ const SaoLayout = ({ children }) => {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
+      <main className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         {/* Simplified Top Header */}
         <header className="h-16 border-b border-slate-200 flex items-center justify-between gap-2 px-4 sm:px-6 bg-white sticky top-0 z-30 shadow-2xs">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -301,7 +301,7 @@ const SaoLayout = ({ children }) => {
         </header>
 
         {/* Page Content */}
-        <div className="flex-1 overflow-auto bg-[#f8fafc] p-4 sm:p-6 lg:p-8">
+        <div className="flex-1 bg-[#f8fafc] p-4 sm:p-6 lg:p-8">
           <div className="max-w-7xl mx-auto">
             {children || <Outlet />}
           </div>

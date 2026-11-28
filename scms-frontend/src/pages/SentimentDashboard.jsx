@@ -28,7 +28,6 @@ import {
   ShieldCheck,
   Filter,
   CheckCircle2,
-  Clock,
   Layers,
   ArrowLeft,
   MessageSquareText,
@@ -47,6 +46,7 @@ import AiCategoryBadge from '../components/AiCategoryBadge';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ResolutionAnalyticsSection from '../components/ResolutionAnalyticsSection';
+import { getTopWordCloudThemes, MAX_WORD_CLOUD_THEMES } from '../utils/wordCloudHelper';
 
 // ─── Error Boundary to prevent any chart from crashing the whole page ─────────
 
@@ -101,7 +101,9 @@ const THEME_PALETTE = [
 // ─── Weighted Visual Word Cloud Component ────────────────────────────────────
 
 function WeightedWordCloud({ words = [], onSelectWord = null, activeWord = '' }) {
-  if (!words || words.length === 0) {
+  const topWords = useMemo(() => getTopWordCloudThemes(words, MAX_WORD_CLOUD_THEMES), [words]);
+
+  if (!topWords || topWords.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center py-12 text-slate-400 bg-slate-50/60 rounded-xl border border-slate-200">
         <Tag size={32} strokeWidth={1.5} className="mb-2 text-slate-300" />
@@ -113,7 +115,7 @@ function WeightedWordCloud({ words = [], onSelectWord = null, activeWord = '' })
     );
   }
 
-  const values = words.map((w) => w.value || w.count || 1);
+  const values = topWords.map((w) => w.value || w.count || 1);
   const maxVal = Math.max(...values, 1);
   const minVal = Math.min(...values, 0);
   const range = maxVal - minVal || 1;
@@ -125,7 +127,7 @@ function WeightedWordCloud({ words = [], onSelectWord = null, activeWord = '' })
         data-testid="sentiment-word-cloud"
         className="min-h-[210px] p-5 bg-slate-50/70 rounded-xl border border-slate-200 flex flex-wrap items-center justify-center gap-2.5 overflow-hidden"
       >
-        {words.map((item, idx) => {
+        {topWords.map((item, idx) => {
           const val = item.value || item.count || 1;
           const weight = (val - minVal) / range; // 0.0 to 1.0
           const fontSize = Math.round(12 + weight * 15); // 12px to 27px
@@ -166,7 +168,7 @@ function WeightedWordCloud({ words = [], onSelectWord = null, activeWord = '' })
       {/* Top Keywords Summary Strip */}
       <div className="pt-3 mt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
         <span className="text-[10px] uppercase font-bold text-slate-400 mr-1">Top Terms:</span>
-        {words.slice(0, 8).map((w) => (
+        {topWords.slice(0, 8).map((w) => (
           <span
             key={`badge-${w.text}`}
             className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-semibold border border-blue-100"
@@ -410,13 +412,14 @@ const SentimentDashboard = () => {
     return null;
   };
 
-  // Word Cloud & Text Analytics Data
+  // Word Cloud & Text Analytics Data (Presentation limit: Top 10 themes sorted descending by frequency)
   const textAnalytics = data.text_analytics || {};
   const wordCloudItems = useMemo(() => {
-    if (textAnalytics.word_cloud && textAnalytics.word_cloud.length > 0) {
-      return textAnalytics.word_cloud;
-    }
-    return data.themes || [];
+    const rawSource =
+      textAnalytics.word_cloud && textAnalytics.word_cloud.length > 0
+        ? textAnalytics.word_cloud
+        : data.themes || [];
+    return getTopWordCloudThemes(rawSource, MAX_WORD_CLOUD_THEMES);
   }, [textAnalytics.word_cloud, data.themes]);
 
   const topWordsList = useMemo(() => {
@@ -474,51 +477,181 @@ const SentimentDashboard = () => {
 
   return (
     <div className="space-y-6 pb-10">
-      {/* ── 0. Role-Aware Return Breadcrumb ── */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <Link
-          to={backLink.path}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 transition-colors"
-        >
-          <ArrowLeft size={14} /> {backLink.label}
-        </Link>
-        <span className="text-[11px] font-medium text-slate-400">
-          Real-time database analytics &bull; Zero synthetic fabrication
-        </span>
-      </div>
+      {/* ── Sticky Analytics Header & Filters Section ── */}
+      <div
+        data-testid="sentiment-sticky-header"
+        className="sticky top-16 z-20 bg-[#f8fafc] -mt-4 sm:-mt-6 lg:-mt-8 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3.5 border-b border-slate-200/80 shadow-2xs space-y-2 sm:space-y-3"
+      >
+        {/* ── 0. Role-Aware Return Breadcrumb ── */}
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <Link
+            to={backLink.path}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-blue-600 transition-colors"
+          >
+            <ArrowLeft size={14} /> {backLink.label}
+          </Link>
+          <span className="text-[11px] font-medium text-slate-400">
+            Real-time database analytics &bull; Zero synthetic fabrication
+          </span>
+        </div>
 
-      {/* ── 1. Institutional Blue Welcome Banner (#1E3A8A to #2563EB) ── */}
-      <div className="rounded-2xl p-6 bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] text-white shadow-sm border border-blue-800">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white border border-white/20">
-                <ShieldCheck size={14} className="text-blue-200" />
-                {roleScopeName}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-900/50 text-blue-100 border border-blue-400/30">
-                {user?.role === 'sao' ? 'Option A Privacy Enforced' : 'Role-Scoped Access'}
+        {/* ── 1. Institutional Blue Welcome Banner (#1E3A8A to #2563EB) ── */}
+        <div className="rounded-xl sm:rounded-2xl p-2.5 sm:p-5 bg-gradient-to-r from-[#1E3A8A] to-[#2563EB] text-white shadow-sm border border-blue-800">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 sm:gap-4">
+            <div className="space-y-1 sm:space-y-1.5">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-xs font-semibold bg-white/15 text-white border border-white/20">
+                  <ShieldCheck size={13} className="text-blue-200 shrink-0" />
+                  <span>{roleScopeName}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold bg-blue-900/50 text-blue-100 border border-blue-400/30">
+                  {user?.role === 'sao' ? 'Option A Privacy Enforced' : 'Role-Scoped Access'}
+                </span>
+              </div>
+              <h1 className="text-base sm:text-2xl lg:text-3xl font-extrabold tracking-tight leading-tight">
+                Analytics &amp; Sentiment Dashboard
+              </h1>
+              <p className="text-blue-100 text-[11px] sm:text-sm max-w-3xl leading-snug sm:leading-relaxed line-clamp-1 sm:line-clamp-none">
+                Comprehensive student sentiment distribution, longitudinal emotional trends, word &amp; phrase frequency analysis, and resolution performance across evaluated concerns.
+              </p>
+            </div>
+
+            <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between sm:justify-start gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 bg-white/10 backdrop-blur-xs px-2.5 sm:px-4 py-1 sm:py-2 rounded-lg sm:rounded-xl border border-white/15 text-[10px] sm:text-xs">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="text-blue-100">AI Analytics Engine:</span>
+                <span className="font-bold text-white">
+                  {trends.ai_provider === 'gemini' ? 'Google Gemini Flash' : 'Active & Operational'}
+                </span>
+              </div>
+              <span className="text-[10px] sm:text-[11px] text-blue-200">
+                {totalSentimentCount} Sentiment-Evaluated Concern{totalSentimentCount === 1 ? '' : 's'} in Scope
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Analytics &amp; Sentiment Dashboard
-            </h1>
-            <p className="text-blue-100 text-sm max-w-3xl leading-relaxed">
-              Comprehensive student sentiment distribution, longitudinal emotional trends, word &amp; phrase frequency analysis, and resolution performance across evaluated concerns.
-            </p>
+          </div>
+        </div>
+
+        {/* ── 3. Global Filters & Action Toolbar ── */}
+        <div className="bg-white rounded-xl border border-slate-200 p-2 sm:p-3.5 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 flex-wrap">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1 mr-0.5 sm:mr-1">
+              <Filter size={13} className="text-blue-600 shrink-0" /> Dashboard Filters:
+            </span>
+
+            {/* Time Presets */}
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] sm:text-xs">
+              {[
+                { id: '7d', label: '7 Days' },
+                { id: '30d', label: '30 Days' },
+                { id: '90d', label: '90 Days' },
+                { id: 'all', label: 'All Time' },
+              ].map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleTimePreset(preset.id)}
+                  className={`px-2 sm:px-3 py-0.5 sm:py-1.5 rounded-md font-semibold transition-colors ${filters.timePreset === preset.id
+                    ? 'bg-[#2563EB] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Date Range Inputs */}
+            <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs">
+              <input
+                type="date"
+                aria-label="Start Date"
+                value={filters.date_from}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, date_from: e.target.value, timePreset: 'custom' }))
+                }
+                className="input-field py-0.5 sm:py-1.5 px-1.5 sm:px-2.5 text-[11px] sm:text-xs w-auto bg-white"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="date"
+                aria-label="End Date"
+                value={filters.date_to}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, date_to: e.target.value, timePreset: 'custom' }))
+                }
+                className="input-field py-0.5 sm:py-1.5 px-1.5 sm:px-2.5 text-[11px] sm:text-xs w-auto bg-white"
+              />
+            </div>
+
+            {/* Issue Category Filter */}
+            <select
+              aria-label="Filter by Issue Category"
+              value={filters.issue_category}
+              onChange={(e) => setFilters((prev) => ({ ...prev, issue_category: e.target.value }))}
+              className="input-field py-0.5 sm:py-1.5 px-2 sm:px-3 text-[11px] sm:text-xs w-auto max-w-[155px] sm:max-w-none bg-white"
+            >
+              <option value="">All Issue Categories</option>
+              {(data.available_categories || []).map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            {/* Priority Filter */}
+            <select
+              aria-label="Filter by Priority"
+              value={filters.priority}
+              onChange={(e) => setFilters((prev) => ({ ...prev, priority: e.target.value }))}
+              className="input-field py-0.5 sm:py-1.5 px-2 sm:px-3 text-[11px] sm:text-xs w-auto bg-white"
+            >
+              <option value="">All Priorities</option>
+              <option value="critical">Critical Priority</option>
+              <option value="high">High Priority</option>
+              <option value="medium">Medium Priority</option>
+              <option value="low">Low Priority</option>
+            </select>
+
+            {/* Status Filter */}
+            <select
+              aria-label="Filter by Status"
+              value={filters.status}
+              onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
+              className="input-field py-0.5 sm:py-1.5 px-2 sm:px-3 text-[11px] sm:text-xs w-auto bg-white"
+            >
+              <option value="">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="in_progress">In Progress</option>
+              <option value="escalated">Escalated</option>
+              <option value="resolved">Resolved</option>
+            </select>
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end gap-2 shrink-0">
-            <div className="flex items-center gap-2 bg-white/10 backdrop-blur-xs px-4 py-2 rounded-xl border border-white/15 text-xs">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-blue-100">AI Analytics Engine:</span>
-              <span className="font-bold text-white">
-                {trends.ai_provider === 'gemini' ? 'Google Gemini Flash' : 'Active & Operational'}
-              </span>
-            </div>
-            <span className="text-[11px] text-blue-200">
-              {totalSentimentCount} Sentiment-Evaluated Concern{totalSentimentCount === 1 ? '' : 's'} in Scope
-            </span>
+          <div className="flex items-center gap-2 self-end sm:self-start xl:self-auto shrink-0">
+            {(filters.date_from ||
+              filters.date_to ||
+              filters.priority ||
+              filters.status ||
+              filters.issue_category ||
+              textFilters.sentiment !== 'all' ||
+              textFilters.category ||
+              textFilters.subcategory) && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-[11px] sm:text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-0.5 sm:py-1.5"
+                >
+                  Reset All
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={handleRefreshAll}
+              className="btn-secondary py-1 sm:py-1.5 px-2.5 sm:px-3 text-[11px] sm:text-xs inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin text-blue-600' : ''} />
+              <span>Refresh Data</span>
+            </button>
           </div>
         </div>
       </div>
@@ -536,130 +669,6 @@ const SentimentDashboard = () => {
           </button>
         </div>
       )}
-
-      {/* ── 3. Global Filters & Action Toolbar ── */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5 mr-1">
-            <Filter size={14} className="text-blue-600" /> Dashboard Filters:
-          </span>
-
-          {/* Time Presets */}
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-            {[
-              { id: '7d', label: '7 Days' },
-              { id: '30d', label: '30 Days' },
-              { id: '90d', label: '90 Days' },
-              { id: 'all', label: 'All Time' },
-            ].map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handleTimePreset(preset.id)}
-                className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${filters.timePreset === preset.id
-                  ? 'bg-[#2563EB] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Date Range Inputs */}
-          <div className="flex items-center gap-1.5 text-xs">
-            <input
-              type="date"
-              aria-label="Start Date"
-              value={filters.date_from}
-              onChange={(e) =>
-                setFilters((prev) => ({ ...prev, date_from: e.target.value, timePreset: 'custom' }))
-              }
-              className="input-field py-1.5 px-2.5 text-xs w-auto bg-white"
-            />
-            <span className="text-slate-400">to</span>
-            <input
-              type="date"
-              aria-label="End Date"
-              value={filters.date_to}
-              onChange={(e) =>
-                setFilters((prev) => ({ ...prev, date_to: e.target.value, timePreset: 'custom' }))
-              }
-              className="input-field py-1.5 px-2.5 text-xs w-auto bg-white"
-            />
-          </div>
-
-          {/* Issue Category Filter */}
-          <select
-            aria-label="Filter by Issue Category"
-            value={filters.issue_category}
-            onChange={(e) => setFilters((prev) => ({ ...prev, issue_category: e.target.value }))}
-            className="input-field py-1.5 text-xs w-auto bg-white"
-          >
-            <option value="">All Issue Categories</option>
-            {(data.available_categories || []).map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-
-          {/* Priority Filter */}
-          <select
-            aria-label="Filter by Priority"
-            value={filters.priority}
-            onChange={(e) => setFilters((prev) => ({ ...prev, priority: e.target.value }))}
-            className="input-field py-1.5 text-xs w-auto bg-white"
-          >
-            <option value="">All Priorities</option>
-            <option value="critical">Critical Priority</option>
-            <option value="high">High Priority</option>
-            <option value="medium">Medium Priority</option>
-            <option value="low">Low Priority</option>
-          </select>
-
-          {/* Status Filter */}
-          <select
-            aria-label="Filter by Status"
-            value={filters.status}
-            onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
-            className="input-field py-1.5 text-xs w-auto bg-white"
-          >
-            <option value="">All Statuses</option>
-            <option value="pending">Pending</option>
-            <option value="in_progress">In Progress</option>
-            <option value="escalated">Escalated</option>
-            <option value="resolved">Resolved</option>
-          </select>
-        </div>
-
-        <div className="flex items-center gap-2 self-start xl:self-auto shrink-0">
-          {(filters.date_from ||
-            filters.date_to ||
-            filters.priority ||
-            filters.status ||
-            filters.issue_category ||
-            textFilters.sentiment !== 'all' ||
-            textFilters.category ||
-            textFilters.subcategory) && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="text-xs font-semibold text-slate-500 hover:text-slate-800 px-2.5 py-1.5"
-              >
-                Reset All
-              </button>
-            )}
-          <button
-            type="button"
-            onClick={handleRefreshAll}
-            className="btn-secondary py-1.5 px-3 text-xs inline-flex items-center gap-1.5"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin text-blue-600' : ''} />
-            <span>Refresh Data</span>
-          </button>
-        </div>
-      </div>
 
       {/* ── 4. Unified Sentiment KPI Cards Row ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1334,7 +1343,7 @@ const SentimentDashboard = () => {
                   <h3 className="text-sm font-bold text-slate-900">Common Themes Word Cloud</h3>
                 </div>
                 <span className="text-[11px] font-semibold text-slate-500">
-                  Size = Frequency
+                  Top 10 &bull; Size = Frequency
                 </span>
               </div>
               <ChartErrorBoundary>
