@@ -347,13 +347,14 @@ class ConcernController extends Controller
         $attachmentPaths = [];
         if ($request->hasFile('attachments')) {
             try {
+                $attachmentsDisk = (string) config('filesystems.attachments_disk', 'local');
                 foreach (array_values($request->file('attachments')) as $idx => $file) {
                     $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin');
                     $origName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
                     $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $origName);
                     $safeName = substr(trim($safeName, '_.-') ?: 'attachment', 0, 60);
                     $filename = sprintf('att_%d_%d_%s_%s.%s', $concern->concern_id, $idx, uniqid(), $safeName, $ext);
-                    $path = $file->storeAs("attachments/{$concern->concern_id}", $filename, 'local');
+                    $path = $file->storeAs("attachments/{$concern->concern_id}", $filename, $attachmentsDisk);
                     $attachmentPaths[] = $path;
                 }
                 $concern->update(['attachments' => $attachmentPaths]);
@@ -971,10 +972,18 @@ class ConcernController extends Controller
         }
 
         $disk = null;
-        if (\Illuminate\Support\Facades\Storage::disk('local')->exists($relativePath)) {
-            $disk = \Illuminate\Support\Facades\Storage::disk('local');
-        } elseif (\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
-            $disk = \Illuminate\Support\Facades\Storage::disk('public');
+        $configuredAttachmentDisk = (string) config('filesystems.attachments_disk', 'local');
+        $candidateDisks = array_values(array_unique([$configuredAttachmentDisk, 'attachments', 'local', 'public']));
+        foreach ($candidateDisks as $candidateDiskName) {
+            try {
+                $candidateDisk = \Illuminate\Support\Facades\Storage::disk($candidateDiskName);
+                if ($candidateDisk->exists($relativePath)) {
+                    $disk = $candidateDisk;
+                    break;
+                }
+            } catch (\Throwable $_) {
+                continue;
+            }
         }
 
         if (!$disk) {

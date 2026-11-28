@@ -381,6 +381,56 @@ class AttachmentsCsvAndPrintReportTest extends TestCase
         $res99->assertStatus(404);
     }
 
+    public function test_dedicated_attachments_disk_persists_new_uploads_while_maintaining_local_and_public_fallback(): void
+    {
+        Storage::fake('attachments');
+        Storage::fake('local');
+        Storage::fake('public');
+
+        config(['filesystems.attachments_disk' => 'attachments']);
+
+        $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+        $image = UploadedFile::fake()->createWithContent('volume_receipt.png', $pngBytes);
+
+        $response = $this->actingAs($this->ccsStudent)->postJson('/api/concerns', [
+            'title'         => 'Persistent Volume Attachment Upload Test',
+            'description'   => 'Verifying that CONCERN_ATTACHMENTS_DISK=attachments saves relative paths to the dedicated volume disk.',
+            'workflow_type' => 'non_academic',
+            'dept_id'       => $this->cashierDept->id,
+            'attachments'   => [$image],
+        ]);
+
+        $response->assertStatus(201);
+        $concernId = (int) $response->json('concern.concern_id');
+        $concern = Concern::findOrFail($concernId);
+
+        $this->assertIsArray($concern->attachments);
+        $this->assertCount(1, $concern->attachments);
+        $storedPath = $concern->attachments[0];
+
+        // Relative path is stored (never a container-specific absolute path)
+        $this->assertStringStartsWith("attachments/{$concernId}/", $storedPath);
+        Storage::disk('attachments')->assertExists($storedPath);
+
+        // Authorized student and assigned department staff can stream from 'attachments' disk
+        $this->actingAs($this->ccsStudent)
+            ->get("/api/concerns/{$concernId}/attachments/0")
+            ->assertStatus(200);
+
+        $this->actingAs($this->cashierStaff)
+            ->get("/api/dept-staff/concerns/{$concernId}/attachments/0")
+            ->assertStatus(200);
+
+        // Unauthorized staff and other students still receive 403
+        $this->actingAs($this->itStaff)
+            ->getJson("/api/dept-staff/concerns/{$concernId}/attachments/0")
+            ->assertStatus(403);
+
+        $this->actingAs($this->otherStudent)
+            ->getJson("/api/concerns/{$concernId}/attachments/0")
+            ->assertStatus(403);
+    }
+
     // ─── PHASE 2: CSV EXPORT TESTS ───────────────────────────────────────────
 
     public function test_dept_staff_csv_export_succeeds_contains_expected_columns_and_sanitizes_formulas(): void

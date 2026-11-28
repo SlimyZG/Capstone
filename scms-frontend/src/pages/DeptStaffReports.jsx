@@ -4,7 +4,6 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   BarChart2,
   Download,
-  FileText,
   RefreshCw,
   Activity,
   Clock,
@@ -17,7 +16,6 @@ import {
   TrendingDown,
   Lightbulb,
   AlertCircle,
-  Layers,
   Calendar,
   CheckCircle2,
   Printer,
@@ -303,183 +301,206 @@ const DeptStaffReports = () => {
 
   return (
     <div className="space-y-6 print:bg-white">
-      {/* ── Page Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 print:hidden">
-        <div>
-          <h1 className="text-2xl font-extrabold text-[#0F172A] tracking-tight">
-            Department Concern Reports
-          </h1>
-          <p className="text-sm text-[#64748B] mt-0.5">
-            Clear overview of concern volume, unresolved backlog, items requiring attention, and resolution turnaround for your assigned scope.
-          </p>
+      {/* ── Sticky Report Header, Actions, Filters & Period Scope Section ── */}
+      <div
+        data-testid="dept-staff-reports-sticky-header"
+        className="sticky top-16 z-20 bg-[#f8fafc] -mt-4 sm:-mt-6 lg:-mt-8 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3.5 border-b border-slate-200/80 shadow-2xs space-y-2.5 sm:space-y-3 print:hidden"
+      >
+        {/* ── Page Header ── */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+          <div>
+            <h1 className="text-lg sm:text-2xl font-extrabold text-[#0F172A] tracking-tight leading-tight">
+              Department Concern Reports
+            </h1>
+            <p className="text-xs sm:text-sm text-[#64748B] mt-0.5 line-clamp-1 sm:line-clamp-none">
+              Clear overview of concern volume, unresolved backlog, items requiring attention, and resolution turnaround for your assigned scope.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            {generated && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintPreview((prev) => !prev)}
+                  className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 border rounded-lg text-xs sm:text-sm font-semibold shadow-xs transition-colors ${
+                    showPrintPreview
+                      ? 'bg-blue-50 border-blue-300 text-[#1E3A8A]'
+                      : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <Eye size={15} className={showPrintPreview ? 'text-[#2563EB]' : 'text-[#64748B]'} />
+                  {showPrintPreview ? 'Dashboard View' : 'Report Preview'}
+                </button>
+                <button
+                  type="button"
+                  onClick={printReport}
+                  className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg bg-white text-xs sm:text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] shadow-xs"
+                >
+                  <Printer size={15} className="text-[#64748B]" /> Print / PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={exportCsv}
+                  disabled={exporting}
+                  className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg bg-white text-xs sm:text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] shadow-xs disabled:opacity-60"
+                >
+                  <Download size={15} className="text-[#64748B]" /> {exporting ? 'Exporting…' : 'Export CSV'}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => fetchReport()}
+              disabled={loading}
+              className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 bg-[#1E3A8A] rounded-lg text-xs sm:text-sm font-semibold text-white hover:bg-[#152960] shadow-sm disabled:opacity-60"
+            >
+              {loading ? <RefreshCw size={15} className="animate-spin" /> : <BarChart2 size={15} />}
+              {loading ? 'Updating…' : 'Generate Report'}
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {generated && (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowPrintPreview((prev) => !prev)}
-                className={`flex items-center gap-2 px-3.5 py-2 border rounded-lg text-xs sm:text-sm font-semibold shadow-xs transition-colors ${
-                  showPrintPreview
-                    ? 'bg-blue-50 border-blue-300 text-[#1E3A8A]'
-                    : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC]'
-                }`}
-              >
-                <Eye size={15} className={showPrintPreview ? 'text-[#2563EB]' : 'text-[#64748B]'} />
-                {showPrintPreview ? 'Dashboard View' : 'Report Preview'}
-              </button>
-              <button
-                type="button"
-                onClick={printReport}
-                className="flex items-center gap-2 px-3.5 py-2 border border-[#E2E8F0] rounded-lg bg-white text-xs sm:text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] shadow-xs"
-              >
-                <Printer size={15} className="text-[#64748B]" /> Print / PDF
-              </button>
-              <button
-                type="button"
-                onClick={exportCsv}
-                disabled={exporting}
-                className="flex items-center gap-2 px-3.5 py-2 border border-[#E2E8F0] rounded-lg bg-white text-xs sm:text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] shadow-xs disabled:opacity-60"
-              >
-                <Download size={15} className="text-[#64748B]" /> {exporting ? 'Exporting…' : 'Export CSV'}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => fetchReport()}
-            disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 bg-[#1E3A8A] rounded-lg text-xs sm:text-sm font-semibold text-white hover:bg-[#152960] shadow-sm disabled:opacity-60"
-          >
-            {loading ? <RefreshCw size={15} className="animate-spin" /> : <BarChart2 size={15} />}
-            {loading ? 'Updating…' : 'Generate Report'}
-          </button>
-        </div>
-      </div>
 
-      {/* ── REPORT FILTERS (Section 7) ── */}
-      <div className="bg-white rounded-xl border border-[#E2E8F0] p-5 shadow-sm space-y-4 print:hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Filter size={16} className="text-[#2563EB]" />
-            <span className="text-xs font-bold text-[#0F172A] uppercase tracking-wider">
-              Report Filters &amp; Period Selection
-            </span>
-            {activeFilterCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#2563EB] border border-blue-200">
-                {activeFilterCount} active
+        {/* ── REPORT FILTERS (Section 7) ── */}
+        <div className="bg-white rounded-xl border border-[#E2E8F0] p-2.5 sm:p-4 shadow-sm space-y-2.5 sm:space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 sm:pb-2.5 border-b border-slate-100">
+            <div className="flex items-center gap-2">
+              <Filter size={15} className="text-[#2563EB] shrink-0" />
+              <span className="text-[11px] sm:text-xs font-bold text-[#0F172A] uppercase tracking-wider">
+                Report Filters &amp; Period Selection
               </span>
-            )}
-          </div>
+              {activeFilterCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#2563EB] border border-blue-200">
+                  {activeFilterCount} active
+                </span>
+              )}
+            </div>
 
-          {/* Quick Period Presets */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs text-[#64748B] mr-1 flex items-center gap-1">
-              <Calendar size={13} /> Period:
-            </span>
-            {[
-              { id: 'all', label: 'All Time' },
-              { id: '7d',  label: 'Last 7 Days' },
-              { id: '30d', label: 'Last 30 Days' },
-              { id: '90d', label: 'Last 90 Days' },
-            ].map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => handlePresetSelect(preset.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                  periodPreset === preset.id
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-            {activeFilterCount > 0 && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="ml-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
-              >
-                <RotateCcw size={12} /> Reset Filters
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1">Start Date</label>
-            <input
-              type="date"
-              name="date_from"
-              value={filters.date_from}
-              onChange={handleFilterChange}
-              className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1">End Date</label>
-            <input
-              type="date"
-              name="date_to"
-              value={filters.date_to}
-              onChange={handleFilterChange}
-              className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1">Category</label>
-            <select
-              name="category"
-              value={filters.category}
-              onChange={handleFilterChange}
-              className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
-            >
-              <option value="">All Categories</option>
-              {available_categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat === 'academic_units' ? 'Academic Concerns' : cat === 'operational_departments' ? 'Operational Departments' : cat}
-                </option>
+            {/* Quick Period Presets */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs text-[#64748B] mr-1 flex items-center gap-1">
+                <Calendar size={13} /> Period:
+              </span>
+              {[
+                { id: 'all', label: 'All Time' },
+                { id: '7d',  label: 'Last 7 Days' },
+                { id: '30d', label: 'Last 30 Days' },
+                { id: '90d', label: 'Last 90 Days' },
+              ].map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handlePresetSelect(preset.id)}
+                  className={`px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] sm:text-xs font-semibold transition-colors ${
+                    periodPreset === preset.id
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] border border-[#E2E8F0]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
               ))}
-            </select>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="ml-1 sm:ml-2 inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] sm:text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                >
+                  <RotateCcw size={12} /> Reset Filters
+                </button>
+              )}
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1">Priority</label>
-            <select
-              name="priority"
-              value={filters.priority}
-              onChange={handleFilterChange}
-              className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
-            >
-              <option value="">All Priorities</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1">Status</label>
-            <select
-              name="status"
-              value={filters.status}
-              onChange={handleFilterChange}
-              className="w-full px-3 py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
-            >
-              <option value="">All Statuses</option>
-              <option value="pending">Pending</option>
-              <option value="in_progress">In Progress</option>
-              <option value="escalated">Escalated</option>
-              <option value="approved">Approved</option>
-              <option value="returned">Returned</option>
-              <option value="rejected">Rejected</option>
-              <option value="resolved">Resolved</option>
-              <option value="closed">Closed</option>
-            </select>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
+            <div>
+              <label className="block text-[11px] sm:text-xs font-semibold text-[#64748B] mb-1">Start Date</label>
+              <input
+                type="date"
+                name="date_from"
+                value={filters.date_from}
+                onChange={handleFilterChange}
+                className="w-full px-2.5 sm:px-3 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] sm:text-xs font-semibold text-[#64748B] mb-1">End Date</label>
+              <input
+                type="date"
+                name="date_to"
+                value={filters.date_to}
+                onChange={handleFilterChange}
+                className="w-full px-2.5 sm:px-3 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] sm:text-xs font-semibold text-[#64748B] mb-1">Category</label>
+              <select
+                name="category"
+                value={filters.category}
+                onChange={handleFilterChange}
+                className="w-full px-2.5 sm:px-3 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
+              >
+                <option value="">All Categories</option>
+                {available_categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat === 'academic_units' ? 'Academic Concerns' : cat === 'operational_departments' ? 'Operational Departments' : cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] sm:text-xs font-semibold text-[#64748B] mb-1">Priority</label>
+              <select
+                name="priority"
+                value={filters.priority}
+                onChange={handleFilterChange}
+                className="w-full px-2.5 sm:px-3 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
+              >
+                <option value="">All Priorities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label className="block text-[11px] sm:text-xs font-semibold text-[#64748B] mb-1">Status</label>
+              <select
+                name="status"
+                value={filters.status}
+                onChange={handleFilterChange}
+                className="w-full px-2.5 sm:px-3 py-1.5 sm:py-2 border border-[#E2E8F0] rounded-lg text-xs sm:text-sm bg-white text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2563EB]"
+              >
+                <option value="">All Statuses</option>
+                <option value="pending">Pending</option>
+                <option value="in_progress">In Progress</option>
+                <option value="escalated">Escalated</option>
+                <option value="approved">Approved</option>
+                <option value="returned">Returned</option>
+                <option value="rejected">Rejected</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+            </div>
           </div>
         </div>
+
+        {/* ── Reporting Period & Scope Information Bar ── */}
+        {generated && report && !loading && !showPrintPreview && (
+          <div className="bg-white rounded-xl border border-[#E2E8F0] px-3.5 sm:px-5 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 shadow-2xs">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-[#0F172A]">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB] shrink-0"></span>
+              <span className="font-bold">Reporting Period:</span>
+              <span className="text-[#64748B] truncate">{periodDescription}</span>
+            </div>
+            <div className="text-[11px] sm:text-xs text-[#64748B]">
+              Scope: <strong className="text-[#0F172A]">Assigned Department / Academic Unit</strong>
+              {generated_at && (
+                <span className="ml-2">&bull; Updated {new Date(generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ── Error Banner ── */}
@@ -516,20 +537,6 @@ const DeptStaffReports = () => {
         <div className={`${showPrintPreview ? 'hidden' : 'space-y-6'} print:hidden`}>
           {/* ── SECTION A: REPORT SUMMARY ── */}
           <div className="space-y-4">
-            <div className="bg-white rounded-xl border border-[#E2E8F0] px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs sm:text-sm text-[#0F172A]">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]"></span>
-                <span className="font-bold">Reporting Period:</span>
-                <span className="text-[#64748B]">{periodDescription}</span>
-              </div>
-              <div className="text-xs text-[#64748B]">
-                Scope: <strong className="text-[#0F172A]">Assigned Department / Academic Unit</strong>
-                {generated_at && (
-                  <span className="ml-2">&bull; Updated {new Date(generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                )}
-              </div>
-            </div>
-
             {/* 3 Cards Per Row on Desktop for High Readability */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <SummaryKpiCard

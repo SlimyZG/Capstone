@@ -17,6 +17,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Concern Attachments Storage Disk
+    |--------------------------------------------------------------------------
+    |
+    | Defines the private disk used to store and stream student concern
+    | attachments. Defaults to 'local' for backward compatibility and can be
+    | set to 'attachments' (backed by CONCERN_ATTACHMENTS_ROOT or a mounted
+    | Railway Volume via RAILWAY_VOLUME_MOUNT_PATH) for persistent durability.
+    |
+    */
+    'attachments_disk' => env('CONCERN_ATTACHMENTS_DISK', 'local'),
+
+    /*
+    |--------------------------------------------------------------------------
     | CAD Approval Document Storage Disk
     |--------------------------------------------------------------------------
     |
@@ -44,7 +57,21 @@ return [
 
         'local' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('LOCAL_STORAGE_ROOT')
+                ?: (env('RAILWAY_VOLUME_MOUNT_PATH')
+                    ? rtrim(env('RAILWAY_VOLUME_MOUNT_PATH'), '/\\').'/private'
+                    : storage_path('app/private')),
+            'serve' => true,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'attachments' => [
+            'driver' => 'local',
+            'root' => env('CONCERN_ATTACHMENTS_ROOT')
+                ?: (env('RAILWAY_VOLUME_MOUNT_PATH')
+                    ? rtrim(env('RAILWAY_VOLUME_MOUNT_PATH'), '/\\').'/concern-attachments'
+                    : storage_path('app/private')),
             'serve' => true,
             'throw' => false,
             'report' => false,
