@@ -1,9 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
 import {
   ShieldCheck,
-  FileText,
   AlertTriangle,
   Clock,
   CheckCircle2,
@@ -11,21 +9,17 @@ import {
   RefreshCw,
   TrendingUp,
   Layers,
-  Users,
   BarChart3,
   Building,
   GraduationCap,
   ArrowLeft,
   Info,
-  Calendar,
-  XCircle,
   AlertCircle
 } from 'lucide-react';
 import api from '../api';
 import ResolutionAnalyticsSection from '../components/ResolutionAnalyticsSection';
 
 const SaoConcernOversight = () => {
-  const { user } = useAuth();
 
   // Data State
   const [oversightData, setOversightData] = useState(null);
@@ -130,66 +124,181 @@ const SaoConcernOversight = () => {
 
   return (
     <div className="space-y-6">
-      {/* ── 0. Breadcrumb & Header ── */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-sm text-slate-500 mb-1">
-            <Link to="/sao" className="hover:text-blue-600 flex items-center gap-1 transition-colors">
-              <ArrowLeft size={14} /> Back to SAO Dashboard
-            </Link>
-            <span>/</span>
-            <span className="text-slate-700 font-medium">Concern Oversight</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Concern Oversight Console
-            </h1>
-            <span className="badge bg-blue-50 text-blue-700 border border-blue-200">
-              Option A Strict Oversight
-            </span>
-          </div>
-          <p className="text-sm text-slate-600 mt-1">
-            Institution-wide aggregate concern monitoring, critical issue tracking, and departmental performance auditing.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => fetchOversightData(filters)}
-            disabled={loading}
-            className="btn-secondary py-2 px-3 text-xs inline-flex items-center gap-1.5"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            Refresh Metrics
-          </button>
-        </div>
-      </div>
-
-      {/* ── 1. Top Banner (Consistent SCMS Blue & White Design) ── */}
-      <div className="card p-6 bg-white border border-slate-200">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-[#1e3a8a] border border-blue-200">
-                <ShieldCheck size={14} className="text-blue-600" />
-                Student Affairs Office (SAO)
-              </span>
-              <span className="text-xs text-slate-500 font-medium">
-                University-Wide Concern Governance &amp; Oversight
+      {/* ── Sticky Concern Oversight Header, Hero Card & Filters Section ── */}
+      <div
+        data-testid="sao-oversight-sticky-header"
+        className="sticky top-16 z-20 bg-[#f8fafc] -mt-4 sm:-mt-6 lg:-mt-8 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3.5 border-b border-slate-200/80 shadow-2xs space-y-2 sm:space-y-3"
+      >
+        {/* ── 0. Breadcrumb & Header ── */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 sm:gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 mb-0.5 sm:mb-1">
+              <Link to="/sao" className="hover:text-blue-600 flex items-center gap-1 transition-colors">
+                <ArrowLeft size={14} /> Back to SAO Dashboard
+              </Link>
+              <span>/</span>
+              <span className="text-slate-700 font-medium">Concern Oversight</span>
+            </div>
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+              <h1 className="text-lg sm:text-2xl lg:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                Concern Oversight Console
+              </h1>
+              <span className="badge bg-blue-50 text-blue-700 border border-blue-200">
+                Option A Strict Oversight
               </span>
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-              Institutional Concern Status &amp; Performance
-            </h2>
-            <p className="text-slate-500 text-xs sm:text-sm max-w-3xl leading-relaxed">
-              All metrics are computed live from active database records. Under Option A strict governance, SAO monitors university-wide aggregate health while respecting individual student privacy.
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+              Institution-wide aggregate concern monitoring, critical issue tracking, and departmental performance auditing.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start md:self-center bg-slate-50 px-4 py-2 rounded-lg border border-slate-200 text-xs">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-slate-500">Governance Scope:</span>
-            <span className="font-bold text-slate-900">Institution-Wide</span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => fetchOversightData(filters)}
+              disabled={loading}
+              className="btn-secondary py-1.5 sm:py-2 px-2.5 sm:px-3 text-xs inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              Refresh Metrics
+            </button>
+          </div>
+        </div>
+
+        {/* ── 1. Top Banner (Consistent SCMS Blue & White Design) ── */}
+        <div className="card p-2.5 sm:p-5 bg-white border border-slate-200">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 sm:gap-4">
+            <div className="space-y-1 sm:space-y-1.5">
+              <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-semibold bg-blue-50 text-[#1e3a8a] border border-blue-200">
+                  <ShieldCheck size={14} className="text-blue-600" />
+                  Student Affairs Office (SAO)
+                </span>
+                <span className="text-[11px] sm:text-xs text-slate-500 font-medium">
+                  University-Wide Concern Governance &amp; Oversight
+                </span>
+              </div>
+              <h2 className="text-base sm:text-xl lg:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+                Institutional Concern Status &amp; Performance
+              </h2>
+              <p className="text-slate-500 text-[11px] sm:text-sm max-w-3xl leading-snug sm:leading-relaxed line-clamp-1 sm:line-clamp-none">
+                All metrics are computed live from active database records. Under Option A strict governance, SAO monitors university-wide aggregate health while respecting individual student privacy.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 self-start md:self-center bg-slate-50 px-3 sm:px-4 py-1 sm:py-2 rounded-lg border border-slate-200 text-[11px] sm:text-xs shrink-0">
+              <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="text-slate-500">Governance Scope:</span>
+              <span className="font-bold text-slate-900">Institution-Wide</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── 3. Filters Toolbar ── */}
+        <div className="card p-2.5 sm:p-4 bg-white border border-slate-200 shadow-sm space-y-2 sm:space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 text-[11px] sm:text-xs font-bold text-slate-700 uppercase tracking-wider">
+              <Filter size={14} className="text-blue-600" /> Filter Aggregate Metrics
+            </div>
+            {(filters.date_from || filters.date_to || filters.academic_unit_id || filters.dept_id || filters.status || filters.priority) && (
+              <button
+                onClick={handleResetFilters}
+                className="text-xs text-blue-600 hover:text-blue-800 font-semibold"
+              >
+                Clear All Filters
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3 text-xs">
+            {/* Date From */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Date From</label>
+              <input
+                type="date"
+                value={filters.date_from}
+                onChange={(e) => handleFilterChange('date_from', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              />
+            </div>
+
+            {/* Date To */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Date To</label>
+              <input
+                type="date"
+                value={filters.date_to}
+                onChange={(e) => handleFilterChange('date_to', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              />
+            </div>
+
+            {/* Academic Unit */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Academic Unit</label>
+              <select
+                value={filters.academic_unit_id}
+                onChange={(e) => handleFilterChange('academic_unit_id', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              >
+                <option value="">All Academic Units</option>
+                {academicUnits.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Department */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Department</label>
+              <select
+                value={filters.dept_id}
+                onChange={(e) => handleFilterChange('dept_id', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              >
+                <option value="">All Departments</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Status */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Status</label>
+              <select
+                value={filters.status}
+                onChange={(e) => handleFilterChange('status', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              >
+                <option value="">All Statuses</option>
+                <option value="pending">Pending</option>
+                <option value="in_progress">In Progress</option>
+                <option value="escalated">Escalated</option>
+                <option value="resolved">Resolved</option>
+                <option value="rejected">Rejected / Returned</option>
+              </select>
+            </div>
+
+            {/* Priority */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-0.5 sm:mb-1">Priority</label>
+              <select
+                value={filters.priority}
+                onChange={(e) => handleFilterChange('priority', e.target.value)}
+                className="input-field py-1 sm:py-1.5 text-xs w-full bg-white"
+              >
+                <option value="">All Priorities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="pt-1.5 sm:pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+            <span className="line-clamp-1 sm:line-clamp-none">* Filters scope aggregate calculations only. Strict Option A access controls prevent unauthorized access to individual records.</span>
+            {loading && <span className="text-blue-600 font-semibold flex items-center gap-1 shrink-0"><RefreshCw size={12} className="animate-spin" /> Calculating...</span>}
           </div>
         </div>
       </div>
@@ -201,115 +310,6 @@ const SaoConcernOversight = () => {
           <span className="font-medium">{error}</span>
         </div>
       )}
-
-      {/* ── 3. Filters Toolbar ── */}
-      <div className="card p-4 bg-white border border-slate-200 shadow-sm space-y-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 uppercase tracking-wider">
-            <Filter size={14} className="text-blue-600" /> Filter Aggregate Metrics
-          </div>
-          {(filters.date_from || filters.date_to || filters.academic_unit_id || filters.dept_id || filters.status || filters.priority) && (
-            <button
-              onClick={handleResetFilters}
-              className="text-xs text-blue-600 hover:text-blue-800 font-semibold"
-            >
-              Clear All Filters
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
-          {/* Date From */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Date From</label>
-            <input
-              type="date"
-              value={filters.date_from}
-              onChange={(e) => handleFilterChange('date_from', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            />
-          </div>
-
-          {/* Date To */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Date To</label>
-            <input
-              type="date"
-              value={filters.date_to}
-              onChange={(e) => handleFilterChange('date_to', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            />
-          </div>
-
-          {/* Academic Unit */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Academic Unit</label>
-            <select
-              value={filters.academic_unit_id}
-              onChange={(e) => handleFilterChange('academic_unit_id', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            >
-              <option value="">All Academic Units</option>
-              {academicUnits.map((u) => (
-                <option key={u.id} value={u.id}>{u.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Department */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Department</label>
-            <select
-              value={filters.dept_id}
-              onChange={(e) => handleFilterChange('dept_id', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            >
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Status */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Status</label>
-            <select
-              value={filters.status}
-              onChange={(e) => handleFilterChange('status', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            >
-              <option value="">All Statuses</option>
-              <option value="pending">Pending</option>
-              <option value="in_progress">In Progress</option>
-              <option value="escalated">Escalated</option>
-              <option value="resolved">Resolved</option>
-              <option value="rejected">Rejected / Returned</option>
-            </select>
-          </div>
-
-          {/* Priority */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Priority</label>
-            <select
-              value={filters.priority}
-              onChange={(e) => handleFilterChange('priority', e.target.value)}
-              className="input-field py-1.5 text-xs w-full bg-white"
-            >
-              <option value="">All Priorities</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-          <span>* Filters scope aggregate calculations only. Strict Option A access controls prevent unauthorized access to individual records.</span>
-          {loading && <span className="text-blue-600 font-semibold flex items-center gap-1"><RefreshCw size={12} className="animate-spin" /> Calculating...</span>}
-        </div>
-      </div>
 
       {/* ── 4. Main KPI Cards Grid (4 per row on desktop for high readability) ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

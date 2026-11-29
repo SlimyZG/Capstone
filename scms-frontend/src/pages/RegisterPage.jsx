@@ -33,6 +33,9 @@ const RegisterPage = () => {
   const [fieldErrors, setFieldErrors] = useState({});
   const [success, setSuccess] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [verifiedRoster, setVerifiedRoster] = useState(null);
+  const [isVerifyingRoster, setIsVerifyingRoster] = useState(false);
+  const [rosterError, setRosterError] = useState('');
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -59,8 +62,50 @@ const RegisterPage = () => {
 
   const handleChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+    if (field === 'student_id_number' || field === 'academic_unit_id') {
+      setVerifiedRoster(null);
+      setRosterError('');
+    }
     if (fieldErrors[field]) {
       setFieldErrors((prev) => ({ ...prev, [field]: null }));
+    }
+  };
+
+  const handleVerifyStudentId = async () => {
+    const trimmedStudentId = formData.student_id_number.trim();
+    if (!/^\d{8}$/.test(trimmedStudentId)) {
+      setRosterError('Please enter an 8-digit Student ID before verifying.');
+      return;
+    }
+    if (!formData.academic_unit_id) {
+      setRosterError('Please select your Academic Unit before verifying.');
+      return;
+    }
+
+    setRosterError('');
+    setError('');
+    setIsVerifyingRoster(true);
+    try {
+      const res = await api.post('/register/verify-student-id', {
+        student_id_number: trimmedStudentId,
+        academic_unit_id: formData.academic_unit_id,
+      });
+      const roster = res.data?.roster || null;
+      setVerifiedRoster(roster);
+      if (roster?.full_name) {
+        setFormData((prev) => ({
+          ...prev,
+          name: prev.name.trim() ? prev.name : roster.full_name,
+        }));
+      }
+    } catch (err) {
+      setVerifiedRoster(null);
+      setRosterError(
+        err.response?.data?.message ||
+          'Unable to verify Student ID against the class list for the selected Academic Unit.'
+      );
+    } finally {
+      setIsVerifyingRoster(false);
     }
   };
 
@@ -99,7 +144,7 @@ const RegisterPage = () => {
     try {
       await api.post('/register', {
         ...formData,
-        name: formData.name.trim(),
+        name: formData.name.trim() || verifiedRoster?.full_name || '',
         student_id_number: trimmedStudentId,
         email: formData.email.trim(),
       });
@@ -260,6 +305,74 @@ const RegisterPage = () => {
               </p>
             )}
           </div>
+        </div>
+
+        {/* Optional Student ID Roster Verification Strip */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500">
+              Enter your 8-digit Student ID and Academic Unit to check your official class roster record.
+            </span>
+            <button
+              type="button"
+              onClick={handleVerifyStudentId}
+              disabled={
+                isVerifyingRoster ||
+                formData.student_id_number.trim().length !== 8 ||
+                !formData.academic_unit_id
+              }
+              className="btn-secondary text-xs py-1.5 px-3 shrink-0"
+            >
+              {isVerifyingRoster ? 'Verifying...' : 'Verify Student ID'}
+            </button>
+          </div>
+
+          {rosterError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{rosterError}</span>
+            </div>
+          )}
+
+          {verifiedRoster && (
+            <div className="p-3 rounded-xl bg-emerald-50/90 border border-emerald-200 text-emerald-950 text-xs space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                <span>Verified Official Class Roster Record</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-700 pt-0.5">
+                <div>
+                  <span className="font-semibold text-slate-600">Student ID:</span>{' '}
+                  <span className="font-mono font-bold">{verifiedRoster.student_id_number}</span>
+                </div>
+                {verifiedRoster.full_name && (
+                  <div>
+                    <span className="font-semibold text-slate-600">Roster Name:</span>{' '}
+                    <span className="font-bold text-slate-900">{verifiedRoster.full_name}</span>
+                  </div>
+                )}
+                {(verifiedRoster.course || verifiedRoster.year_level) && (
+                  <div>
+                    <span className="font-semibold text-slate-600">Course &amp; Year:</span>{' '}
+                    <span className="font-semibold">
+                      {[
+                        verifiedRoster.course,
+                        verifiedRoster.year_level ? `Year ${verifiedRoster.year_level}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </span>
+                  </div>
+                )}
+                {verifiedRoster.academic_term && (
+                  <div>
+                    <span className="font-semibold text-slate-600">Academic Term:</span>{' '}
+                    <span>{verifiedRoster.academic_term}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Email Address */}

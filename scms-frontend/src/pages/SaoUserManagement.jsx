@@ -6,7 +6,6 @@ import {
   Building2, 
   ShieldCheck, 
   Search, 
-  Filter, 
   Plus, 
   Edit3, 
   KeyRound, 
@@ -194,7 +193,7 @@ const SaoUserManagement = () => {
     }
   };
 
-  const handleConfirmDeactivate = async () => {
+  const _handleConfirmDeactivate = async () => {
     if (!selectedUser) return;
     setActionLoading(true);
     try {
@@ -237,44 +236,180 @@ const SaoUserManagement = () => {
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb & Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-sm text-slate-500 mb-1">
-            <Link to="/sao" className="hover:text-blue-600 flex items-center gap-1 transition-colors">
-              <ArrowLeft size={14} /> Back to SAO Dashboard
-            </Link>
-            <span>/</span>
-            <span className="text-slate-700 font-medium">User Management</span>
+      {/* ── Sticky User Management Header, Summary Metric Cards & Filters Section ── */}
+      <div
+        data-testid="sao-users-sticky-header"
+        className="sticky top-16 z-20 bg-[#f8fafc] -mt-4 sm:-mt-6 lg:-mt-8 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3.5 border-b border-slate-200/80 shadow-2xs space-y-2.5 sm:space-y-4"
+      >
+        {/* Breadcrumb & Header */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 sm:gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 mb-0.5 sm:mb-1">
+              <Link to="/sao" className="hover:text-blue-600 flex items-center gap-1 transition-colors">
+                <ArrowLeft size={14} /> Back to SAO Dashboard
+              </Link>
+              <span>/</span>
+              <span className="text-slate-700 font-medium">User Management</span>
+            </div>
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+              <h1 className="text-lg sm:text-2xl lg:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                User Management
+              </h1>
+              <span className="badge bg-blue-50 text-blue-700 border border-blue-200">
+                SAO Administrative Scope
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+              Provision and manage Academic Deans and Department Staff accounts, assignments, and credentials.
+            </p>
           </div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              User Management
-            </h1>
-            <span className="badge bg-blue-50 text-blue-700 border border-blue-200">
-              SAO Administrative Scope
-            </span>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              onClick={fetchInitialData}
+              title="Refresh user list"
+              className="p-2 sm:p-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors shadow-sm"
+            >
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={handleOpenCreate}
+              className="btn-primary py-1.5 sm:py-2 px-3 sm:px-4 text-xs sm:text-sm inline-flex items-center gap-1.5 sm:gap-2"
+            >
+              <Plus size={16} />
+              Provision Account
+            </button>
           </div>
-          <p className="text-sm text-slate-600 mt-1">
-            Provision and manage Academic Deans and Department Staff accounts, assignments, and credentials.
-          </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            onClick={fetchInitialData}
-            title="Refresh user list"
-            className="p-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors shadow-sm"
-          >
-            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          </button>
-          <button
-            onClick={handleOpenCreate}
-            className="btn-primary inline-flex items-center gap-2"
-          >
-            <Plus size={16} />
-            Provision Account
-          </button>
+        {/* Metric Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
+          <div className="card p-2.5 sm:p-5 bg-white border-slate-200 shadow-sm flex items-center gap-2.5 sm:gap-4">
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0">
+              <GraduationCap size={20} className="sm:w-6 sm:h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Total Deans</div>
+              <div className="text-lg sm:text-2xl font-black text-slate-900 leading-tight">{stats.total_deans}</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">1 per academic unit</div>
+            </div>
+          </div>
+
+          <div className="card p-2.5 sm:p-5 bg-white border-slate-200 shadow-sm flex items-center gap-2.5 sm:gap-4">
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0">
+              <Building2 size={20} className="sm:w-6 sm:h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Department Staff</div>
+              <div className="text-lg sm:text-2xl font-black text-slate-900 leading-tight">{stats.total_dept_staff}</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">Unit &amp; operational staff</div>
+            </div>
+          </div>
+
+          <div className="card p-2.5 sm:p-5 bg-white border-slate-200 shadow-sm flex items-center gap-2.5 sm:gap-4">
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0">
+              <CheckCircle2 size={20} className="sm:w-6 sm:h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Active Accounts</div>
+              <div className="text-lg sm:text-2xl font-black text-slate-900 leading-tight">{stats.total_active}</div>
+              <div className="text-[10px] sm:text-[11px] text-emerald-600 font-medium truncate">100% operational</div>
+            </div>
+          </div>
+
+          <div className="card p-2.5 sm:p-5 bg-slate-50 border-dashed border-2 border-slate-200 shadow-sm flex items-center gap-2.5 sm:gap-4">
+            <div className="w-9 h-9 sm:w-12 sm:h-12 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center font-bold shrink-0">
+              <ShieldCheck size={20} className="sm:w-6 sm:h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">Preservation</div>
+              <div className="text-[11px] sm:text-xs font-bold text-slate-800 mt-0.5 truncate">Historical Safety</div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">Account deletion disabled</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Filter and Search Bar */}
+        <div className="card p-2.5 sm:p-4 bg-white border-slate-200 shadow-sm space-y-2 sm:space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
+            {/* Search */}
+            <div className="relative md:col-span-1">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search name or email..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="input-field pl-9 py-1.5 sm:py-2 text-xs sm:text-sm"
+              />
+            </div>
+
+            {/* Role Filter */}
+            <div>
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="input-field py-1.5 sm:py-2 text-xs sm:text-sm"
+              >
+                <option value="">All Managed Roles</option>
+                <option value="dean">Academic Deans</option>
+                <option value="dept_staff">Department Staff</option>
+              </select>
+            </div>
+
+            {/* Academic Unit Filter */}
+            <div>
+              <select
+                value={unitFilter}
+                onChange={(e) => {
+                  setUnitFilter(e.target.value);
+                  if (e.target.value) setDeptFilter('');
+                }}
+                className="input-field py-1.5 sm:py-2 text-xs sm:text-sm"
+              >
+                <option value="">All Academic Units</option>
+                {units.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Department Filter */}
+            <div>
+              <select
+                value={deptFilter}
+                onChange={(e) => {
+                  setDeptFilter(e.target.value);
+                  if (e.target.value) setUnitFilter('');
+                }}
+                className="input-field py-1.5 sm:py-2 text-xs sm:text-sm"
+              >
+                <option value="">All Operational Depts</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {(searchQuery || roleFilter || unitFilter || deptFilter) && (
+            <div className="flex items-center justify-between text-xs text-slate-500 pt-1.5 sm:pt-2 border-t border-slate-100">
+              <span>
+                Showing {filteredUsers.length} of {users.length} accounts
+              </span>
+              <button
+                onClick={() => {
+                  setSearchQuery('');
+                  setRoleFilter('');
+                  setUnitFilter('');
+                  setDeptFilter('');
+                }}
+                className="text-blue-600 hover:text-blue-800 font-medium"
+              >
+                Reset Filters
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -302,136 +437,6 @@ const SaoUserManagement = () => {
           </button>
         </div>
       )}
-
-      {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card p-5 bg-white border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-            <GraduationCap size={24} />
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Deans</div>
-            <div className="text-2xl font-black text-slate-900">{stats.total_deans}</div>
-            <div className="text-[11px] text-slate-500">1 per academic unit</div>
-          </div>
-        </div>
-
-        <div className="card p-5 bg-white border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-            <Building2 size={24} />
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Department Staff</div>
-            <div className="text-2xl font-black text-slate-900">{stats.total_dept_staff}</div>
-            <div className="text-[11px] text-slate-500">Unit & operational staff</div>
-          </div>
-        </div>
-
-        <div className="card p-5 bg-white border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-            <CheckCircle2 size={24} />
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Accounts</div>
-            <div className="text-2xl font-black text-slate-900">{stats.total_active}</div>
-            <div className="text-[11px] text-emerald-600 font-medium">100% operational</div>
-          </div>
-        </div>
-
-        <div className="card p-5 bg-slate-50 border-dashed border-2 border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center font-bold">
-            <ShieldCheck size={24} />
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Preservation</div>
-            <div className="text-xs font-bold text-slate-800 mt-0.5">Historical Safety</div>
-            <div className="text-[11px] text-slate-500">Account deletion disabled</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="card p-4 bg-white border-slate-200 shadow-sm space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          {/* Search */}
-          <div className="relative md:col-span-1">
-            <Search size={16} className="absolute left-3 top-3 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search name or email..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="input-field pl-9 text-sm"
-            />
-          </div>
-
-          {/* Role Filter */}
-          <div>
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="input-field text-sm"
-            >
-              <option value="">All Managed Roles</option>
-              <option value="dean">Academic Deans</option>
-              <option value="dept_staff">Department Staff</option>
-            </select>
-          </div>
-
-          {/* Academic Unit Filter */}
-          <div>
-            <select
-              value={unitFilter}
-              onChange={(e) => {
-                setUnitFilter(e.target.value);
-                if (e.target.value) setDeptFilter('');
-              }}
-              className="input-field text-sm"
-            >
-              <option value="">All Academic Units</option>
-              {units.map((u) => (
-                <option key={u.id} value={u.id}>{u.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Department Filter */}
-          <div>
-            <select
-              value={deptFilter}
-              onChange={(e) => {
-                setDeptFilter(e.target.value);
-                if (e.target.value) setUnitFilter('');
-              }}
-              className="input-field text-sm"
-            >
-              <option value="">All Operational Depts</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {(searchQuery || roleFilter || unitFilter || deptFilter) && (
-          <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
-            <span>
-              Showing {filteredUsers.length} of {users.length} accounts
-            </span>
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setRoleFilter('');
-                setUnitFilter('');
-                setDeptFilter('');
-              }}
-              className="text-blue-600 hover:text-blue-800 font-medium"
-            >
-              Reset Filters
-            </button>
-          </div>
-        )}
-      </div>
 
       {/* Users Table */}
       <div className="card border-slate-200 overflow-hidden shadow-sm">

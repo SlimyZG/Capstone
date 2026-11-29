@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Route;
 
 // ── Public Routes ──────────────────────────────────────────────────────
 
+Route::post('/register/verify-student-id', [AuthController::class, 'verifyStudentId']);
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
@@ -206,6 +207,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Class List Management
         Route::get('/class-list', [\App\Http\Controllers\DeanClassListController::class, 'index']);
         Route::post('/class-list', [\App\Http\Controllers\DeanClassListController::class, 'store']);
+        Route::post('/class-list/preview', [\App\Http\Controllers\DeanClassListController::class, 'previewUpload']);
         Route::post('/class-list/upload', [\App\Http\Controllers\DeanClassListController::class, 'upload']);
 
         // Reports

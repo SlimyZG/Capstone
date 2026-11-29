@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ClassList;
 use App\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\Request;
@@ -19,10 +20,101 @@ use Illuminate\Validation\Rule;
 class AuthController extends Controller
 {
     /**
+     * Verify a student's 8-digit Student ID against the class list for their academic unit
+     * and return only that single student's own matched roster metadata.
+     */
+    public function verifyStudentId(Request $request)
+    {
+        if (Auth::guard('sanctum')->check()) {
+            return response()->json([
+                'message' => 'Authenticated users cannot query student registration roster records.',
+            ], 403);
+        }
+
+        $throttleKey = 'verify-student-id:' . sha1((string) $request->ip());
+        if (RateLimiter::tooManyAttempts($throttleKey, 15)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            return response()->json([
+                'message' => "Too many verification attempts. Please wait {$seconds} seconds.",
+            ], 429);
+        }
+        RateLimiter::hit($throttleKey, 60);
+
+        $validated = $request->validate([
+            'student_id_number' => [
+                'required',
+                'string',
+                'size:8',
+                'regex:/^\d{8}$/',
+            ],
+            'academic_unit_id' => 'required|exists:academic_units,id',
+        ], [
+            'student_id_number.size' => 'Student ID must be exactly 8 digits.',
+            'student_id_number.regex' => 'Student ID must contain only numeric digits.',
+        ]);
+
+        if (User::where('student_id_number', $validated['student_id_number'])->exists()) {
+            return response()->json([
+                'message' => 'This Student ID is already registered.',
+                'errors' => [
+                    'student_id_number' => ['This Student ID is already registered.'],
+                ],
+            ], 422);
+        }
+
+        $classListRecord = ClassList::with('academicUnit:id,name,code')
+            ->where('student_id_number', $validated['student_id_number'])
+            ->where('academic_unit_id', $validated['academic_unit_id'])
+            ->first();
+
+        if (!$classListRecord) {
+            return response()->json([
+                'message' => 'This Student ID is not in the class list for the selected department.',
+                'errors' => [
+                    'student_id_number' => ['This Student ID is not in the class list for the selected department.'],
+                ],
+            ], 422);
+        }
+
+        return response()->json([
+            'verified' => true,
+            'message' => 'Student ID verified against official class list.',
+            'roster' => [
+                'student_id_number' => $classListRecord->student_id_number,
+                'academic_unit_id' => (int) $classListRecord->academic_unit_id,
+                'academic_unit_name' => $classListRecord->academicUnit?->name,
+                'last_name' => $classListRecord->last_name,
+                'first_name' => $classListRecord->first_name,
+                'middle_initial' => $classListRecord->middle_initial,
+                'full_name' => $classListRecord->full_name,
+                'formal_name' => $classListRecord->formal_name,
+                'course' => $classListRecord->course,
+                'year_level' => $classListRecord->year_level,
+                'academic_term' => $classListRecord->academic_term,
+            ],
+        ]);
+    }
+
+    /**
      * Register a new student account.
      */
     public function register(Request $request)
     {
+        $matchedRoster = null;
+        if (
+            is_string($request->input('student_id_number'))
+            && preg_match('/^\d{8}$/', $request->input('student_id_number'))
+            && $request->filled('academic_unit_id')
+        ) {
+            $matchedRoster = ClassList::where('student_id_number', $request->input('student_id_number'))
+                ->where('academic_unit_id', $request->input('academic_unit_id'))
+                ->first();
+
+            if ($matchedRoster && $matchedRoster->full_name && trim((string) $request->input('name', '')) === '') {
+                $request->merge(['name' => $matchedRoster->full_name]);
+            }
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'student_id_number' => [
@@ -59,6 +151,14 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Registration successful.',
             'user' => $user->load('academicUnit'),
+            'roster' => $matchedRoster ? [
+                'student_id_number' => $matchedRoster->student_id_number,
+                'full_name' => $matchedRoster->full_name,
+                'formal_name' => $matchedRoster->formal_name,
+                'course' => $matchedRoster->course,
+                'year_level' => $matchedRoster->year_level,
+                'academic_term' => $matchedRoster->academic_term,
+            ] : null,
             'token' => $token,
         ], 201);
     }

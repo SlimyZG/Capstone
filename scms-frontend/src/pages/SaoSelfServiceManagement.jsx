@@ -468,75 +468,145 @@ const SaoSelfServiceManagement = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-12">
-      <PageHeader
-        category="SAO Institutional Governance • Digital Student Handbook"
-        title="UCLM Student Guide Management"
-        subtitle="Manage digital UCLM Student Manual handbook articles, record authorized university office validations, control student-facing publication of procedures, and monitor guide usage."
-        actions={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('entries')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === 'entries'
-                  ? 'bg-[#1e3a8a] text-white'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              Handbook Articles ({summary?.total_entries || 46})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('analytics')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === 'analytics'
-                  ? 'bg-[#1e3a8a] text-white'
-                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              Guide Usage & Feedback Analytics
-            </button>
-          </div>
-        }
-      />
+      {/* ── Sticky Student Guide Management Header, Tabs, Metric Cards & Filters Section ── */}
+      <div
+        data-testid="sao-self-service-sticky-header"
+        className="sticky top-16 z-20 bg-[#f8fafc] -mt-4 sm:-mt-6 lg:-mt-8 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3.5 border-b border-slate-200/80 shadow-2xs space-y-2.5 sm:space-y-4"
+      >
+        <PageHeader
+          category="SAO Institutional Governance • Digital Student Handbook"
+          title="UCLM Student Guide Management"
+          subtitle="Manage digital UCLM Student Manual handbook articles, record authorized university office validations, control student-facing publication of procedures, and monitor guide usage."
+          className="mb-0"
+          actions={
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setActiveTab('entries')}
+                className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'entries'
+                    ? 'bg-[#1e3a8a] text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Handbook Articles ({summary?.total_entries || 46})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('analytics')}
+                className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  activeTab === 'analytics'
+                    ? 'bg-[#1e3a8a] text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Guide Usage &amp; Feedback Analytics
+              </button>
+            </div>
+          }
+        />
 
-      {/* Top KPI Cards */}
-      {summary && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard
-            title="Total Handbook Articles"
-            value={summary.total_entries}
-            icon={BookOpen}
-            subtitle={`${summary.standard_entries} Standard • ${summary.sensitive_entries} Sensitive Pathways`}
-            iconBg="bg-blue-50 text-[#1e3a8a] border-blue-100"
-          />
-          <StatCard
-            title="Pending UCLM Validation"
-            value={summary.pending_validation}
-            icon={Clock}
-            subtitle={
-              summary.needs_revision > 0
-                ? `${summary.needs_revision} Marked Needs Revision`
-                : 'Awaiting signed office review packets'
-            }
-            iconBg="bg-amber-50 text-amber-700 border-amber-100"
-          />
-          <StatCard
-            title="Formally Approved"
-            value={summary.approved_entries}
-            icon={FileCheck2}
-            subtitle="Verified by authorized UCLM personnel"
-            iconBg="bg-indigo-50 text-indigo-700 border-indigo-100"
-          />
-          <StatCard
-            title="Published in Student Guide"
-            value={summary.published_entries}
-            icon={CheckCircle2}
-            subtitle="Live in UCLM Student Guide"
-            iconBg="bg-emerald-50 text-emerald-700 border-emerald-100"
-          />
-        </div>
-      )}
+        {/* Top KPI Cards */}
+        {summary && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
+            <StatCard
+              title="Total Handbook Articles"
+              value={summary.total_entries}
+              icon={BookOpen}
+              subtitle={`${summary.standard_entries} Standard • ${summary.sensitive_entries} Sensitive Pathways`}
+              iconBg="bg-blue-50 text-[#1e3a8a] border-blue-100"
+            />
+            <StatCard
+              title="Pending UCLM Validation"
+              value={summary.pending_validation}
+              icon={Clock}
+              subtitle={
+                summary.needs_revision > 0
+                  ? `${summary.needs_revision} Marked Needs Revision`
+                  : 'Awaiting signed office review packets'
+              }
+              iconBg="bg-amber-50 text-amber-700 border-amber-100"
+            />
+            <StatCard
+              title="Formally Approved"
+              value={summary.approved_entries}
+              icon={FileCheck2}
+              subtitle="Verified by authorized UCLM personnel"
+              iconBg="bg-indigo-50 text-indigo-700 border-indigo-100"
+            />
+            <StatCard
+              title="Published in Student Guide"
+              value={summary.published_entries}
+              icon={CheckCircle2}
+              subtitle="Live in UCLM Student Guide"
+              iconBg="bg-emerald-50 text-emerald-700 border-emerald-100"
+            />
+          </div>
+        )}
+
+        {/* Filters */}
+        {activeTab === 'entries' && (
+          <div className="card p-2.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Search Article</label>
+              <div className="relative">
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Topic code, title, office..."
+                  className="input-field pl-9 py-1.5 sm:py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Handbook Category</label>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="input-field py-1.5 sm:py-2 text-xs bg-white"
+              >
+                <option value="All">All 12 Categories</option>
+                {['Academic', 'Enrollment', 'Financial', 'Student ID', 'Library', 'Facilities', 'Technology', 'Student Services', 'Medical', 'Guidance', 'Safety and Security', 'Other Concerns'].map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Approval Status</label>
+              <select
+                value={filterApproval}
+                onChange={(e) => setFilterApproval(e.target.value)}
+                className="input-field py-1.5 sm:py-2 text-xs bg-white"
+              >
+                <option value="All">All Approval Statuses</option>
+                <option value="Pending UCLM Validation">Pending UCLM Validation</option>
+                <option value="Verbal Confirmation Pending Formal Approval">Verbal Confirmation Pending Formal Approval</option>
+                <option value="Approved">Approved</option>
+                <option value="Needs Revision">Needs Revision</option>
+                <option value="Rejected">Rejected</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Publication Status</label>
+              <select
+                value={filterPublication}
+                onChange={(e) => setFilterPublication(e.target.value)}
+                className="input-field py-1.5 sm:py-2 text-xs bg-white"
+              >
+                <option value="All">All Publication States</option>
+                <option value="Unpublished">Unpublished</option>
+                <option value="Published">Published</option>
+                <option value="Archived">Archived</option>
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
 
       {errorMessage && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm flex items-center justify-between gap-3">
@@ -554,67 +624,6 @@ const SaoSelfServiceManagement = () => {
 
       {activeTab === 'entries' ? (
         <div className="space-y-6">
-          {/* Filters */}
-          <div className="card p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Search Article</label>
-              <div className="relative">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Topic code, title, office..."
-                  className="input-field pl-9 text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Handbook Category</label>
-              <select
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                className="input-field text-xs bg-white"
-              >
-                <option value="All">All 12 Categories</option>
-                {['Academic', 'Enrollment', 'Financial', 'Student ID', 'Library', 'Facilities', 'Technology', 'Student Services', 'Medical', 'Guidance', 'Safety and Security', 'Other Concerns'].map(c => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Approval Status</label>
-              <select
-                value={filterApproval}
-                onChange={(e) => setFilterApproval(e.target.value)}
-                className="input-field text-xs bg-white"
-              >
-                <option value="All">All Approval Statuses</option>
-                <option value="Pending UCLM Validation">Pending UCLM Validation</option>
-                <option value="Verbal Confirmation Pending Formal Approval">Verbal Confirmation Pending Formal Approval</option>
-                <option value="Approved">Approved</option>
-                <option value="Needs Revision">Needs Revision</option>
-                <option value="Rejected">Rejected</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Publication Status</label>
-              <select
-                value={filterPublication}
-                onChange={(e) => setFilterPublication(e.target.value)}
-                className="input-field text-xs bg-white"
-              >
-                <option value="All">All Publication States</option>
-                <option value="Unpublished">Unpublished</option>
-                <option value="Published">Published</option>
-                <option value="Archived">Archived</option>
-              </select>
-            </div>
-          </div>
-
           {/* Entries Table */}
           <div className="card overflow-hidden">
             <div className="overflow-x-auto">
