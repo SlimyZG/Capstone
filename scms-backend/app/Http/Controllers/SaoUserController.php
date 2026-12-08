@@ -20,11 +20,13 @@ class SaoUserController extends Controller
         $query = User::with(['academicUnit', 'department']);
 
         // Default to managing academic leadership and staff (dean, dept_staff)
-        // If a specific role is requested, validate and apply
+        // If a specific role is requested, validate and apply; fail closed on unauthorized roles
         if ($request->has('role') && !empty($request->input('role'))) {
             $role = $request->input('role');
-            if (in_array($role, ['dean', 'dept_staff'])) {
+            if (in_array($role, ['dean', 'dept_staff'], true)) {
                 $query->where('role', $role);
+            } else {
+                $query->whereRaw('1 = 0');
             }
         } else {
             // By default, SAO User Management focuses on Dean and Dept Staff
@@ -227,6 +229,18 @@ class SaoUserController extends Controller
         if ($user->id === $request->user()->id) {
             return response()->json([
                 'message' => 'You cannot deactivate your own account.',
+            ], 403);
+        }
+
+        if ($user->role === 'admin') {
+            return response()->json([
+                'message' => 'Admin accounts cannot be deactivated through this endpoint.',
+            ], 403);
+        }
+
+        if ($request->user()->role === 'sao' && !in_array($user->role, ['dean', 'dept_staff'], true)) {
+            return response()->json([
+                'message' => 'SAO can only manage Dean and Department Staff accounts.',
             ], 403);
         }
 

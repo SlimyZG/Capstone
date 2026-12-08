@@ -8,6 +8,7 @@ import {
   AlertTriangle, 
   BarChart2, 
   Activity, 
+  Tag,
   LogOut, 
   User,
   Menu,
@@ -27,11 +28,12 @@ const DeanLayout = ({ children }) => {
   };
 
   const navItems = [
-    { name: 'Dashboard',          path: '/dean',           icon: LayoutDashboard },
-    { name: 'Class List',         path: '/dean/class-list', icon: List },
-    { name: 'Escalated Concerns', path: '/dean/escalated',  icon: AlertTriangle },
-    { name: 'Reports',            path: '/dean/reports',    icon: BarChart2 },
-    { name: 'Sentiment Analytics', path: '/analytics',      icon: Activity },
+    { name: 'Dashboard',           path: '/dean',                 icon: LayoutDashboard },
+    { name: 'Class List',          path: '/dean/class-list',      icon: List },
+    { name: 'Escalated Concerns',  path: '/dean/escalated',       icon: AlertTriangle },
+    { name: 'Priority Terms',      path: '/dean/priority-terms',  icon: Tag },
+    { name: 'Reports',             path: '/dean/reports',         icon: BarChart2 },
+    { name: 'Sentiment Analytics', path: '/analytics',            icon: Activity },
   ];
 
   const initials = user?.name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'D';

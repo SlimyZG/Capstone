@@ -86,6 +86,24 @@ class AdminController extends Controller
     }
 
     /**
+     * Get all active configured programs (optionally scoped by academic_unit_id).
+     */
+    public function getPrograms(Request $request)
+    {
+        $query = \App\Models\Program::with('academicUnit:id,name')
+            ->where('is_active', true)
+            ->orderBy('code');
+
+        if ($request->filled('academic_unit_id')) {
+            $query->where('academic_unit_id', (int) $request->input('academic_unit_id'));
+        }
+
+        return response()->json([
+            'programs' => $query->get(),
+        ]);
+    }
+
+    /**
      * Get all users (with optional role filter).
      */
     public function getUsers(Request $request)
@@ -150,8 +168,8 @@ class AdminController extends Controller
 
         // Role-based restrictions if requester is SAO
         if ($request->user()->role === 'sao') {
-            if ($user->role === 'admin' || ($user->role === 'sao' && $user->id !== $request->user()->id)) {
-                return response()->json(['message' => 'SAO cannot modify Admin or other SAO accounts.'], 403);
+            if ($user->id !== $request->user()->id && !in_array($user->role, ['dean', 'dept_staff'], true)) {
+                return response()->json(['message' => 'SAO can only modify Dean or Department Staff accounts.'], 403);
             }
             if ($user->id === $request->user()->id && isset($request->role) && $request->role !== 'sao') {
                 return response()->json(['message' => 'You cannot change your own SAO role.'], 403);

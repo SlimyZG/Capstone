@@ -61,6 +61,13 @@ class Concern extends Model
         'attachments',
         'transferred_from',
         'priority',
+        'effective_priority',
+        'is_sla_priority_escalated',
+        'is_critical_sla_escalated',
+        'sla_priority_escalated_at',
+        'sla_priority_escalation_reason',
+        'sla_priority_overdue_hours',
+        'sla_priority_escalation_stage',
         'ai_priority',
         'ai_priority_explanation',
         'is_priority_overridden',
@@ -89,6 +96,10 @@ class Concern extends Model
             'sentiment_score' => 'float',
             'classification_confidence' => 'float',
             'is_priority_overridden' => 'boolean',
+            'is_sla_priority_escalated' => 'boolean',
+            'is_critical_sla_escalated' => 'boolean',
+            'sla_priority_escalated_at' => 'datetime',
+            'sla_priority_overdue_hours' => 'float',
             'priority_overridden_at' => 'datetime',
             'critical_notified_at' => 'datetime',
             'attachments' => 'array',
@@ -140,6 +151,23 @@ class Concern extends Model
     public function routingHistory(): HasMany
     {
         return $this->hasMany(ConcernRouting::class, 'concern_id', 'concern_id');
+    }
+
+    /**
+     * Get the automatic SLA priority escalation audit history for this concern.
+     */
+    public function priorityEscalations(): HasMany
+    {
+        return $this->hasMany(ConcernPriorityEscalation::class, 'concern_id', 'concern_id')
+            ->orderByDesc('escalated_at');
+    }
+
+    /**
+     * Return the current effective handling priority (falling back to base priority).
+     */
+    public function resolvedEffectivePriority(): string
+    {
+        return $this->effective_priority ?: ($this->priority ?: 'medium');
     }
 
     /**

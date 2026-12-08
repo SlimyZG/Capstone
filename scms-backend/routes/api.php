@@ -30,6 +30,7 @@ Route::post('/reset-password/validate', [AuthController::class, 'validateResetTo
 Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 Route::get('/academic-units', [AdminController::class, 'getUnits']);
 Route::get('/departments', [AdminController::class, 'getDepartments']);
+Route::get('/programs', [AdminController::class, 'getPrograms']);
 
 // ── Protected Routes (auth:sanctum) ────────────────────────────────────
 
@@ -138,6 +139,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // ── Dept Staff Routes ──────────────────────────────────────────────
     Route::middleware('role:dept_staff')->prefix('dept-staff')->group(function () {
         Route::get('/queue', [DeptStaffController::class, 'queue']);
+        Route::get('/overdue-concerns', [DeptStaffController::class, 'overdueConcerns']);
         Route::get('/concerns/{id}', [DeptStaffController::class, 'show']);
         Route::get('/concerns/{id}/attachments/{index}', [ConcernController::class, 'showAttachment'])->whereNumber(['id', 'index']);
         Route::post('/concerns/{id}/reply', [DeptStaffController::class, 'reply']);
@@ -181,11 +183,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/recurring-incidents/{id}', [RecurringIncidentController::class, 'deptStaffShow']);
         Route::post('/recurring-incidents/{id}/priority-override', [RecurringIncidentController::class, 'deptStaffPriorityOverride']);
         Route::post('/recurring-incidents/{id}/unlink/{concernId}', [RecurringIncidentController::class, 'deptStaffUnlink']);
+
+        // Priority Terminology Management (scoped to assigned department or academic unit)
+        Route::get('/priority-terms', [\App\Http\Controllers\PriorityTermController::class, 'index']);
+        Route::post('/priority-terms', [\App\Http\Controllers\PriorityTermController::class, 'store']);
+        Route::put('/priority-terms/{id}', [\App\Http\Controllers\PriorityTermController::class, 'update'])->whereNumber('id');
+        Route::patch('/priority-terms/{id}/toggle', [\App\Http\Controllers\PriorityTermController::class, 'toggle'])->whereNumber('id');
     });
 
     // ── Dean Routes ────────────────────────────────────────────────────
     Route::middleware('role:dean')->prefix('dean')->group(function () {
         Route::get('/inbox', [DeanController::class, 'inbox']);
+        Route::get('/overdue-concerns', [DeanController::class, 'overdueConcerns']);
         Route::get('/concerns/{id}', [DeanController::class, 'show']);
         Route::get('/concerns/{id}/attachments/{index}', [ConcernController::class, 'showAttachment'])->whereNumber(['id', 'index']);
         Route::post('/concerns/{id}/approve', [DeanController::class, 'approve']);
@@ -219,6 +228,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/recurring-incidents/{id}', [RecurringIncidentController::class, 'deanShow']);
         Route::post('/recurring-incidents/{id}/priority-override', [RecurringIncidentController::class, 'deanPriorityOverride']);
         Route::post('/recurring-incidents/{id}/unlink/{concernId}', [RecurringIncidentController::class, 'deanUnlink']);
+
+        // Priority Terminology Management (scoped to Dean's academic unit)
+        Route::get('/priority-terms', [\App\Http\Controllers\PriorityTermController::class, 'index']);
+        Route::post('/priority-terms', [\App\Http\Controllers\PriorityTermController::class, 'store']);
+        Route::put('/priority-terms/{id}', [\App\Http\Controllers\PriorityTermController::class, 'update'])->whereNumber('id');
+        Route::patch('/priority-terms/{id}/toggle', [\App\Http\Controllers\PriorityTermController::class, 'toggle'])->whereNumber('id');
     });
 
     // ── Analytics Routes (Admin, Dean, SAO, Dept Staff) ──────────────

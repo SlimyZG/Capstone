@@ -27,6 +27,7 @@ class User extends Authenticatable
         'student_id_number',
         'role',
         'academic_unit_id',
+        'program_id',
         'dept_id',
     ];
 
@@ -59,6 +60,14 @@ class User extends Authenticatable
     public function academicUnit(): BelongsTo
     {
         return $this->belongsTo(AcademicUnit::class);
+    }
+
+    /**
+     * Get the configured academic program this student belongs to (normalized FK).
+     */
+    public function program(): BelongsTo
+    {
+        return $this->belongsTo(Program::class);
     }
 
     /**

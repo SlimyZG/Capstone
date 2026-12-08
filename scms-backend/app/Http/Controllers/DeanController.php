@@ -45,9 +45,10 @@ class DeanController extends Controller
             ->orderBy('submitted_at', 'desc')
             ->get()
             ->map(function ($concern) {
-                if ($concern->is_anonymous) {
+                if ($concern->is_anonymous && $concern->student) {
                     $concern->student->name = 'Anonymous';
                     $concern->student->student_id_number = '********';
+                    $concern->student->email = null;
                 }
                 return $concern;
             });
@@ -67,9 +68,10 @@ class DeanController extends Controller
             ->orderBy('last_updated', 'desc')
             ->get()
             ->map(function ($concern) {
-                if ($concern->is_anonymous) {
+                if ($concern->is_anonymous && $concern->student) {
                     $concern->student->name = 'Anonymous';
                     $concern->student->student_id_number = '********';
+                    $concern->student->email = null;
                 }
                 return $concern;
             });
@@ -100,6 +102,114 @@ class DeanController extends Controller
     }
 
     /**
+     * Get overdue academic concerns within the authenticated Dean's authorized academic unit.
+     * Strictly scoped to the Dean's own academic_unit_id; never exposes another unit's concerns.
+     */
+    public function overdueConcerns(Request $request)
+    {
+        $user = $request->user();
+        $academicUnitId = $user->academic_unit_id;
+
+        if (!$academicUnitId) {
+            return response()->json([
+                'overdue_concerns' => [],
+                'summary' => [
+                    'total_overdue'           => 0,
+                    'automatically_escalated' => 0,
+                    'critical_sla_escalated'  => 0,
+                ],
+            ]);
+        }
+
+        $sla = app(\App\Services\ConcernSlaService::class);
+
+        $unresolved = Concern::where('academic_unit_id', $academicUnitId)
+            ->where(function ($q) {
+                $q->where('workflow_type', 'academic')
+                    ->orWhere('category', 'academic_units');
+            })
+            ->whereNotIn('status', ['resolved', 'closed', 'rejected', 'withdrawn'])
+            ->whereNotNull('submitted_at')
+            ->with([
+                'student' => fn ($q) => $q->select('id', 'name', 'student_id_number', 'academic_unit_id'),
+                'academicUnit:id,name',
+                'department:id,name',
+                'routingHistory',
+                'priorityEscalations',
+            ])
+            ->orderBy('submitted_at', 'asc')
+            ->get();
+
+        $origFilter = strtolower(trim((string) $request->input('original_priority', '')));
+        $effFilter = strtolower(trim((string) $request->input('effective_priority', '')));
+        $statusFilter = strtolower(trim((string) $request->input('status', '')));
+        $minOverdueHours = $request->filled('min_overdue_hours') ? (float) $request->input('min_overdue_hours') : null;
+        $escalatedOnly = filter_var($request->input('escalated_only', false), FILTER_VALIDATE_BOOLEAN);
+
+        $items = [];
+        foreach ($unresolved as $concern) {
+            $slaInfo = $sla->describe($concern);
+            if (($slaInfo['overdue_hours'] ?? 0) <= 0) {
+                continue;
+            }
+
+            $originalPriority = strtolower((string) ($concern->ai_priority ?: $concern->priority ?: 'medium'));
+            $effectivePriority = strtolower((string) ($concern->effective_priority ?: $concern->priority ?: 'medium'));
+
+            if ($origFilter !== '' && $originalPriority !== $origFilter) {
+                continue;
+            }
+            if ($effFilter !== '' && $effectivePriority !== $effFilter) {
+                continue;
+            }
+            if ($statusFilter !== '' && strtolower((string) $concern->status) !== $statusFilter) {
+                continue;
+            }
+            if ($minOverdueHours !== null && (float) $slaInfo['overdue_hours'] < $minOverdueHours) {
+                continue;
+            }
+            if ($escalatedOnly && !$concern->is_sla_priority_escalated) {
+                continue;
+            }
+
+            $items[] = [
+                'concern_id'                     => $concern->concern_id,
+                'title'                          => $concern->title,
+                'status'                         => $concern->status,
+                'workflow_type'                  => $concern->workflow_type,
+                'assigned_department'            => $concern->department?->name ?? ($concern->academicUnit?->name . ' (Academic Unit)'),
+                'department_name'                => $concern->department?->name,
+                'academic_unit_name'             => $concern->academicUnit?->name,
+                'original_priority'              => $originalPriority,
+                'base_priority'                  => $concern->priority,
+                'effective_priority'             => $effectivePriority,
+                'effective_priority_label'       => $slaInfo['effective_priority_label'],
+                'is_priority_overridden'         => (bool) $concern->is_priority_overridden,
+                'is_sla_priority_escalated'      => (bool) $concern->is_sla_priority_escalated,
+                'is_critical_sla_escalated'      => (bool) $concern->is_critical_sla_escalated,
+                'sla_deadline_at'                => $slaInfo['deadline_at'],
+                'overdue_hours'                  => $slaInfo['overdue_hours'],
+                'overdue_duration_label'         => $slaInfo['overdue_duration_label'],
+                'escalation_stage'               => $concern->sla_priority_escalation_stage,
+                'escalation_reason'              => $concern->sla_priority_escalation_reason,
+                'escalated_at'                   => $concern->sla_priority_escalated_at?->toIso8601String(),
+                'priority_escalations'           => $concern->priorityEscalations->values(),
+            ];
+        }
+
+        usort($items, fn ($a, $b) => $b['overdue_hours'] <=> $a['overdue_hours']);
+
+        return response()->json([
+            'overdue_concerns' => $items,
+            'summary' => [
+                'total_overdue'             => count($items),
+                'automatically_escalated'   => count(array_filter($items, fn ($i) => $i['is_sla_priority_escalated'])),
+                'critical_sla_escalated'    => count(array_filter($items, fn ($i) => $i['is_critical_sla_escalated'])),
+            ],
+        ]);
+    }
+
+    /**
      * Check whether the concern belongs to the Dean's own academic workflow
      * (as opposed to a PCO-owned operational concern where the Dean's academic unit is only a designated PCO approver).
      */
@@ -117,7 +227,8 @@ class DeanController extends Controller
         }
 
         return $concern->target_type === 'dean'
-            || in_array($concern->status, ['escalated', 'approved', 'returned', 'rejected', 'resolved'], true);
+            || in_array($concern->status, ['escalated', 'approved', 'returned', 'rejected', 'resolved'], true)
+            || (bool) $concern->is_sla_priority_escalated;
     }
 
     /**
@@ -159,6 +270,7 @@ class DeanController extends Controller
                 ->where(function ($inner) {
                     $inner->where('status', 'escalated')
                           ->orWhere('target_type', 'dean')
+                          ->orWhere('is_sla_priority_escalated', true)
                           ->orWhereIn('status', ['approved', 'returned', 'rejected', 'resolved']);
                 });
         } else {
@@ -601,12 +713,17 @@ class DeanController extends Controller
             $oldPriority = $authorizedConcern->priority;
 
             $authorizedConcern->update([
-                'priority'                 => $validated['priority'],
-                'is_priority_overridden'   => true,
-                'priority_override_reason' => $validated['reason'],
-                'priority_overridden_by'   => $user->id,
-                'priority_overridden_at'   => now(),
-                'last_updated'             => now(),
+                'priority'                       => $validated['priority'],
+                'effective_priority'             => $validated['priority'],
+                'is_sla_priority_escalated'      => false,
+                'is_critical_sla_escalated'      => false,
+                'sla_priority_escalation_reason' => null,
+                'sla_priority_escalation_stage'  => null,
+                'is_priority_overridden'         => true,
+                'priority_override_reason'       => $validated['reason'],
+                'priority_overridden_by'         => $user->id,
+                'priority_overridden_at'         => now(),
+                'last_updated'                   => now(),
             ]);
 
             ConcernRouting::create([

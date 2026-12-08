@@ -113,6 +113,7 @@ const SaoConcernOversight = () => {
 
   const summary = oversightData?.summary || {};
   const sla = oversightData?.sla_monitoring || {};
+  const overdueOversight = oversightData?.overdue_oversight || {};
   const criticalBreakdown = oversightData?.critical_breakdown || [];
   const unitsList = oversightData?.academic_units || [];
   const deptsList = oversightData?.departments || [];
@@ -392,6 +393,126 @@ const SaoConcernOversight = () => {
         </div>
       </div>
 
+      {/* ── 5b. SAO Aggregate Overdue & SLA Priority Escalation Oversight (Option A) ── */}
+      <div className="card p-6 bg-white border border-slate-200 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Clock size={18} className="text-rose-600" />
+              <span>Overdue SLA &amp; Automatic Priority Escalation Oversight</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Institution-wide aggregate counts comparing original priority vs. current effective priority (Option A privacy preserved).
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap text-xs font-bold">
+            <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              {overdueOversight.total_overdue ?? 0} Total Overdue
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-orange-50 text-orange-800 border border-orange-200">
+              {overdueOversight.automatically_escalated_count ?? 0} Auto-Escalated
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-red-600 text-white">
+              {overdueOversight.critical_sla_escalated_count ?? 0} CRITICAL – SLA ESCALATED
+            </span>
+          </div>
+        </div>
+
+        {/* Original vs Effective Priority Distribution */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Original Priority Distribution
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center text-xs">
+              {['low', 'medium', 'high', 'critical'].map((lvl) => (
+                <div key={`orig-${lvl}`} className="p-2 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] uppercase font-semibold text-slate-500">{lvl}</div>
+                  <div className="text-lg font-extrabold text-slate-900">
+                    {overdueOversight.original_priority_distribution?.[lvl] ?? 0}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Current Effective Priority Distribution
+            </div>
+            <div className="grid grid-cols-5 gap-2 text-center text-xs">
+              {[
+                { key: 'low', label: 'Low', color: 'text-slate-800' },
+                { key: 'medium', label: 'Med', color: 'text-blue-700' },
+                { key: 'high', label: 'High', color: 'text-amber-700' },
+                { key: 'critical', label: 'Crit (Safety)', color: 'text-red-700' },
+                { key: 'critical_sla_escalated', label: 'Crit (SLA)', color: 'text-rose-700' },
+              ].map((item) => (
+                <div key={`eff-${item.key}`} className="p-2 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] font-semibold text-slate-500 truncate">{item.label}</div>
+                  <div className={`text-lg font-extrabold ${item.color}`}>
+                    {overdueOversight.effective_priority_distribution?.[item.key] ?? 0}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Overdue by Academic Unit & Operational Department */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Overdue Concerns by Academic Unit (Aggregate)
+            </div>
+            {(overdueOversight.by_academic_unit || []).length === 0 ? (
+              <p className="text-slate-400 py-2">No overdue concerns across academic units.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {(overdueOversight.by_academic_unit || []).map((u) => (
+                  <div key={`ou-${u.id}`} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span className="font-semibold text-slate-800">{u.name}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-rose-700">{u.overdue_count} overdue</span>
+                      {u.escalated_count > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold">
+                          {u.escalated_count} escalated
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Overdue Concerns by Operational Department (Aggregate)
+            </div>
+            {(overdueOversight.by_department || []).length === 0 ? (
+              <p className="text-slate-400 py-2">No overdue concerns across operational departments.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {(overdueOversight.by_department || []).map((d) => (
+                  <div key={`od-${d.id}`} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span className="font-semibold text-slate-800">{d.name}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-rose-700">{d.overdue_count} overdue</span>
+                      {d.escalated_count > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold">
+                          {d.escalated_count} escalated
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* ── 5. Critical Concerns Monitoring & SLA Overview (2-Col) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Critical Concerns Monitoring */}
@@ -652,11 +773,10 @@ const SaoConcernOversight = () => {
                         </div>
                       </td>
                       <td className="px-6 py-3.5">
-                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
-                          inc.priority === 'critical' ? 'bg-red-100 text-red-700' :
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${inc.priority === 'critical' ? 'bg-red-100 text-red-700' :
                           inc.priority === 'high' ? 'bg-amber-100 text-amber-800' :
-                          'bg-slate-100 text-slate-700'
-                        }`}>
+                            'bg-slate-100 text-slate-700'
+                          }`}>
                           {inc.priority}
                         </span>
                       </td>
@@ -694,33 +814,30 @@ const SaoConcernOversight = () => {
           <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
             <button
               onClick={() => setBreakdownView('units')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                breakdownView === 'units'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${breakdownView === 'units'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <GraduationCap size={14} />
               Academic Units ({unitsList.length})
             </button>
             <button
               onClick={() => setBreakdownView('departments')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                breakdownView === 'departments'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${breakdownView === 'departments'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <Building size={14} />
               Operational Depts ({deptsList.length})
             </button>
             <button
               onClick={() => setBreakdownView('issues')}
-              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                breakdownView === 'issues'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className={`px-3 py-1.5 rounded-md font-semibold transition-all flex items-center gap-1.5 ${breakdownView === 'issues'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+                }`}
             >
               <Layers size={14} />
               AI Problem Categories ({issueCategories.length})

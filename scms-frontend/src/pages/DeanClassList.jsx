@@ -30,6 +30,7 @@ const CONFIGURED_ACADEMIC_TERMS = [
 
 const DeanClassList = () => {
   const [students, setStudents] = useState([]);
+  const [programs, setPrograms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -38,10 +39,10 @@ const DeanClassList = () => {
 
   const [newStudent, setNewStudent] = useState({
     student_id_number: '',
+    program_id: '',
     last_name: '',
     first_name: '',
     middle_initial: '',
-    course: '',
     year_level: '',
     academic_term: '',
   });
@@ -63,6 +64,7 @@ const DeanClassList = () => {
     try {
       const res = await api.get('/dean/class-list');
       setStudents(res.data.class_list || []);
+      setPrograms(res.data.programs || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -92,20 +94,20 @@ const DeanClassList = () => {
     try {
       const payload = {
         student_id_number: newStudent.student_id_number.trim(),
+        program_id: newStudent.program_id ? Number(newStudent.program_id) : undefined,
         last_name: newStudent.last_name.trim() || undefined,
         first_name: newStudent.first_name.trim() || undefined,
         middle_initial: newStudent.middle_initial.trim() || undefined,
-        course: newStudent.course.trim() || undefined,
         year_level: newStudent.year_level ? Number(newStudent.year_level) : undefined,
         academic_term: newStudent.academic_term.trim() || undefined,
       };
       await api.post('/dean/class-list', payload);
       setNewStudent({
         student_id_number: '',
+        program_id: '',
         last_name: '',
         first_name: '',
         middle_initial: '',
-        course: '',
         year_level: '',
         academic_term: '',
       });
@@ -486,17 +488,24 @@ const DeanClassList = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Course
+                    Program
                   </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. BSIT"
+                  <select
                     className="input-field text-xs"
-                    value={newStudent.course}
+                    value={newStudent.program_id}
                     onChange={(e) =>
-                      setNewStudent((prev) => ({ ...prev, course: e.target.value }))
+                      setNewStudent((prev) => ({ ...prev, program_id: e.target.value }))
                     }
-                  />
+                  >
+                    <option value="">
+                      {programs.length > 0 ? 'Select Program' : 'No Configured Programs'}
+                    </option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.code} — {p.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">

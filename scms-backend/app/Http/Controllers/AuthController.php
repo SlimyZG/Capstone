@@ -48,10 +48,27 @@ class AuthController extends Controller
                 'regex:/^\d{8}$/',
             ],
             'academic_unit_id' => 'required|exists:academic_units,id',
+            'program_id' => 'nullable|integer|exists:programs,id',
         ], [
             'student_id_number.size' => 'Student ID must be exactly 8 digits.',
             'student_id_number.regex' => 'Student ID must contain only numeric digits.',
         ]);
+
+        $selectedProgram = null;
+        if (!empty($validated['program_id'])) {
+            $selectedProgram = \App\Models\Program::where('id', (int) $validated['program_id'])
+                ->where('is_active', true)
+                ->first();
+
+            if (!$selectedProgram || (int) $selectedProgram->academic_unit_id !== (int) $validated['academic_unit_id']) {
+                return response()->json([
+                    'message' => 'The selected program does not belong to the chosen Academic Unit.',
+                    'errors' => [
+                        'program_id' => ['The selected program does not belong to the chosen Academic Unit.'],
+                    ],
+                ], 422);
+            }
+        }
 
         if (User::where('student_id_number', $validated['student_id_number'])->exists()) {
             return response()->json([
@@ -62,7 +79,7 @@ class AuthController extends Controller
             ], 422);
         }
 
-        $classListRecord = ClassList::with('academicUnit:id,name,code')
+        $classListRecord = ClassList::with(['academicUnit:id,name', 'program:id,code,name,academic_unit_id'])
             ->where('student_id_number', $validated['student_id_number'])
             ->where('academic_unit_id', $validated['academic_unit_id'])
             ->first();
@@ -76,6 +93,29 @@ class AuthController extends Controller
             ], 422);
         }
 
+        $rosterProgram = $classListRecord->program;
+        if (!$rosterProgram && !empty($classListRecord->course)) {
+            $rosterProgram = \App\Models\Program::where('academic_unit_id', $classListRecord->academic_unit_id)
+                ->whereRaw('UPPER(code) = ?', [strtoupper(trim($classListRecord->course))])
+                ->where('is_active', true)
+                ->first();
+        }
+
+        if ($selectedProgram) {
+            $matchesById = $classListRecord->program_id && (int) $classListRecord->program_id === (int) $selectedProgram->id;
+            $matchesByCode = !empty($classListRecord->course) && strcasecmp(trim($classListRecord->course), $selectedProgram->code) === 0;
+            $hasRosterProgramInfo = (bool) ($classListRecord->program_id || !empty($classListRecord->course));
+
+            if ($hasRosterProgramInfo && !$matchesById && !$matchesByCode) {
+                return response()->json([
+                    'message' => 'The selected program does not match your authorized class-list record.',
+                    'errors' => [
+                        'program_id' => ['The selected program does not match your authorized class-list record.'],
+                    ],
+                ], 422);
+            }
+        }
+
         return response()->json([
             'verified' => true,
             'message' => 'Student ID verified against official class list.',
@@ -83,12 +123,15 @@ class AuthController extends Controller
                 'student_id_number' => $classListRecord->student_id_number,
                 'academic_unit_id' => (int) $classListRecord->academic_unit_id,
                 'academic_unit_name' => $classListRecord->academicUnit?->name,
+                'program_id' => $rosterProgram?->id,
+                'program_code' => $rosterProgram?->code ?? $classListRecord->course,
+                'program_name' => $rosterProgram?->name,
                 'last_name' => $classListRecord->last_name,
                 'first_name' => $classListRecord->first_name,
                 'middle_initial' => $classListRecord->middle_initial,
                 'full_name' => $classListRecord->full_name,
                 'formal_name' => $classListRecord->formal_name,
-                'course' => $classListRecord->course,
+                'course' => $rosterProgram?->code ?? $classListRecord->course,
                 'year_level' => $classListRecord->year_level,
                 'academic_term' => $classListRecord->academic_term,
             ],
@@ -106,7 +149,8 @@ class AuthController extends Controller
             && preg_match('/^\d{8}$/', $request->input('student_id_number'))
             && $request->filled('academic_unit_id')
         ) {
-            $matchedRoster = ClassList::where('student_id_number', $request->input('student_id_number'))
+            $matchedRoster = ClassList::with('program:id,code,name,academic_unit_id')
+                ->where('student_id_number', $request->input('student_id_number'))
                 ->where('academic_unit_id', $request->input('academic_unit_id'))
                 ->first();
 
@@ -130,12 +174,56 @@ class AuthController extends Controller
             'email' => 'required|string|email|max:255|unique:users,email',
             'password' => 'required|string|min:8|confirmed',
             'academic_unit_id' => 'required|exists:academic_units,id',
+            'program_id' => 'nullable|integer|exists:programs,id',
         ], [
             'student_id_number.size' => 'Student ID must be exactly 8 digits.',
             'student_id_number.regex' => 'Student ID must contain only numeric digits.',
             'student_id_number.unique' => 'This Student ID is already registered.',
             'student_id_number.exists' => 'This Student ID is not in the class list for the selected department.',
         ]);
+
+        $resolvedProgramId = null;
+        if (!empty($validated['program_id'])) {
+            $selectedProgram = \App\Models\Program::where('id', (int) $validated['program_id'])
+                ->where('is_active', true)
+                ->first();
+
+            if (!$selectedProgram || (int) $selectedProgram->academic_unit_id !== (int) $validated['academic_unit_id']) {
+                return response()->json([
+                    'message' => 'The selected program does not belong to the chosen Academic Unit.',
+                    'errors' => [
+                        'program_id' => ['The selected program does not belong to the chosen Academic Unit.'],
+                    ],
+                ], 422);
+            }
+
+            if ($matchedRoster) {
+                $hasRosterProgramInfo = (bool) ($matchedRoster->program_id || !empty($matchedRoster->course));
+                $matchesById = $matchedRoster->program_id && (int) $matchedRoster->program_id === (int) $selectedProgram->id;
+                $matchesByCode = !empty($matchedRoster->course) && strcasecmp(trim($matchedRoster->course), $selectedProgram->code) === 0;
+
+                if ($hasRosterProgramInfo && !$matchesById && !$matchesByCode) {
+                    return response()->json([
+                        'message' => 'The selected program does not match your authorized class-list record.',
+                        'errors' => [
+                            'program_id' => ['The selected program does not match your authorized class-list record.'],
+                        ],
+                    ], 422);
+                }
+            }
+
+            $resolvedProgramId = $selectedProgram->id;
+        } elseif ($matchedRoster) {
+            if ($matchedRoster->program_id) {
+                $resolvedProgramId = (int) $matchedRoster->program_id;
+            } elseif (!empty($matchedRoster->course)) {
+                $inferredProgram = \App\Models\Program::where('academic_unit_id', $matchedRoster->academic_unit_id)
+                    ->whereRaw('UPPER(code) = ?', [strtoupper(trim($matchedRoster->course))])
+                    ->where('is_active', true)
+                    ->first();
+                $resolvedProgramId = $inferredProgram?->id;
+            }
+        }
 
         $user = User::create([
             'name' => $validated['name'],
@@ -144,15 +232,17 @@ class AuthController extends Controller
             'password' => Hash::make($validated['password']),
             'role' => 'student',
             'academic_unit_id' => $validated['academic_unit_id'],
+            'program_id' => $resolvedProgramId,
         ]);
 
         $token = $user->createToken('auth-token')->plainTextToken;
 
         return response()->json([
             'message' => 'Registration successful.',
-            'user' => $user->load('academicUnit'),
+            'user' => $user->load(['academicUnit', 'program']),
             'roster' => $matchedRoster ? [
                 'student_id_number' => $matchedRoster->student_id_number,
+                'program_id' => $resolvedProgramId,
                 'full_name' => $matchedRoster->full_name,
                 'formal_name' => $matchedRoster->formal_name,
                 'course' => $matchedRoster->course,

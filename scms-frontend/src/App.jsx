@@ -36,6 +36,7 @@ import SaoConcernDetails from './pages/SaoConcernDetails';
 import RecurringIncidentDetails from './pages/RecurringIncidentDetails';
 import StudentNeedHelp from './pages/StudentNeedHelp';
 import SaoSelfServiceManagement from './pages/SaoSelfServiceManagement';
+import PriorityTermsManagement from './pages/PriorityTermsManagement';
 
 const HomeRedirect = () => {
   const { user, loading } = useAuth();
@@ -137,6 +138,7 @@ function App() {
             <Route path="/dean/concerns/:id" element={<ProtectedRoute allowedRoles={['dean']}><DeanConcernDetails /></ProtectedRoute>} />
             <Route path="/dean/recurring-incidents/:id" element={<ProtectedRoute allowedRoles={['dean']}><RecurringIncidentDetails /></ProtectedRoute>} />
             <Route path="/dean/class-list" element={<ProtectedRoute allowedRoles={['dean']}><DeanClassList /></ProtectedRoute>} />
+            <Route path="/dean/priority-terms" element={<ProtectedRoute allowedRoles={['dean']}><PriorityTermsManagement /></ProtectedRoute>} />
             <Route path="/dean/reports" element={<ProtectedRoute allowedRoles={['dean']}><DeanReports /></ProtectedRoute>} />
             <Route path="/dean/profile" element={<ProtectedRoute allowedRoles={['dean']}><ProfilePage /></ProtectedRoute>} />
           </Route>
@@ -150,6 +152,7 @@ function App() {
             <Route path="/dept-staff/concerns" element={<ProtectedRoute allowedRoles={['dept_staff']}><DeptStaffConcernsList /></ProtectedRoute>} />
             <Route path="/dept-staff/concerns/:id" element={<ProtectedRoute allowedRoles={['dept_staff']}><DeptStaffConcernDetails /></ProtectedRoute>} />
             <Route path="/dept-staff/recurring-incidents/:id" element={<ProtectedRoute allowedRoles={['dept_staff']}><RecurringIncidentDetails /></ProtectedRoute>} />
+            <Route path="/dept-staff/priority-terms" element={<ProtectedRoute allowedRoles={['dept_staff']}><PriorityTermsManagement /></ProtectedRoute>} />
             <Route path="/dept-staff/reports" element={<ProtectedRoute allowedRoles={['dept_staff']}><DeptStaffReports /></ProtectedRoute>} />
             <Route path="/dept-staff/profile" element={<ProtectedRoute allowedRoles={['dept_staff']}><ProfilePage /></ProtectedRoute>} />
           </Route>

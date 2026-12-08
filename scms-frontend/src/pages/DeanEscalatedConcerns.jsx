@@ -10,6 +10,8 @@ import SlaStatusBadge from '../components/SlaStatusBadge';
 import EmptyState from '../components/EmptyState';
 import PaginationControls from '../components/PaginationControls';
 import LoadingSpinner from '../components/LoadingSpinner';
+import OverdueConcernsSection from '../components/OverdueConcernsSection';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 
 const DeanEscalatedConcerns = () => {
   const [directConcerns, setDirectConcerns] = useState([]);
@@ -17,6 +19,8 @@ const DeanEscalatedConcerns = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [actionLoading, setActionLoading] = useState('');
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [confirmError, setConfirmError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
@@ -34,18 +38,49 @@ const DeanEscalatedConcerns = () => {
     }
   };
 
-  const handleAction = async (action, id) => {
-    let confirmPrompt = 'Approve this concern?';
-    if (action === 'resolve') confirmPrompt = 'Mark this concern as resolved?';
-    if (action === 'return') confirmPrompt = 'Return this concern to the department for further action?';
-    
-    if (!window.confirm(confirmPrompt)) return;
+  const handleAction = (action, id) => {
+    const actionMeta = {
+      approve: {
+        eyebrow: 'Academic Approval',
+        iconType: 'approve',
+        title: 'Approve Concern',
+        description: `Are you sure you want to approve concern #${id}?`,
+        confirmLabel: 'Approve Concern',
+        variant: 'success',
+      },
+      resolve: {
+        eyebrow: 'Concern Resolution',
+        iconType: 'resolve',
+        title: 'Mark Concern as Resolved',
+        description: `Are you sure you want to mark concern #${id} as resolved? The student will be notified of the resolution.`,
+        confirmLabel: 'Mark as Resolved',
+        variant: 'success',
+      },
+      return: {
+        eyebrow: 'Department Follow-Up',
+        iconType: 'return',
+        title: 'Return Concern to Department',
+        description: `Return concern #${id} to the department for further action?`,
+        confirmLabel: 'Return to Department',
+        variant: 'warning',
+      },
+    };
+    const meta = actionMeta[action] || actionMeta.approve;
+    setConfirmError('');
+    setConfirmModal({ action, id, ...meta });
+  };
+
+  const executeConfirmedAction = async () => {
+    if (!confirmModal) return;
+    const { action, id } = confirmModal;
+    setConfirmError('');
     setActionLoading(id.toString());
     try {
       await api.post(`/dean/concerns/${id}/${action}`);
+      setConfirmModal(null);
       fetchInbox();
     } catch (err) {
-      alert(err.response?.data?.message || 'Action failed.');
+      setConfirmError(err.response?.data?.message || 'Action failed.');
     } finally {
       setActionLoading('');
     }
@@ -198,7 +233,18 @@ const DeanEscalatedConcerns = () => {
                         </p>
                       </td>
                       <td className="px-5 py-4 whitespace-nowrap">
-                        <PriorityBadge priority={c.priority} isOverridden={c.is_priority_overridden} size="xs" />
+                        <PriorityBadge
+                          priority={c.effective_priority || c.priority}
+                          isOverridden={c.is_priority_overridden}
+                          isSlaEscalated={c.is_sla_priority_escalated}
+                          isCriticalSlaEscalated={c.is_critical_sla_escalated}
+                          size="xs"
+                        />
+                        {c.is_sla_priority_escalated && (
+                          <div className="text-[10px] text-slate-500 mt-0.5 capitalize">
+                            Original: {c.ai_priority || c.priority}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-4 whitespace-nowrap">
                         <div className="flex flex-col items-start gap-1">
@@ -266,6 +312,34 @@ const DeanEscalatedConcerns = () => {
           onPageChange={setCurrentPage}
         />
       </div>
+
+      {/* Overdue Academic Concerns Section (strictly scoped to Dean's Academic Unit) */}
+      <OverdueConcernsSection
+        endpoint="/dean/overdue-concerns"
+        detailPrefix="/dean/concerns"
+        title="Overdue Academic Concerns"
+        subtitle="Academic concerns within your authorized academic unit that have exceeded their official SLA deadline."
+        showDepartment={true}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmModal)}
+        eyebrow={confirmModal?.eyebrow || ''}
+        iconType={confirmModal?.iconType || ''}
+        title={confirmModal?.title || ''}
+        description={confirmModal?.description || ''}
+        confirmLabel={confirmModal?.confirmLabel || 'Confirm'}
+        variant={confirmModal?.variant || 'primary'}
+        loading={Boolean(actionLoading)}
+        error={confirmError}
+        onConfirm={executeConfirmedAction}
+        onCancel={() => {
+          if (!actionLoading) {
+            setConfirmModal(null);
+            setConfirmError('');
+          }
+        }}
+      />
     </div>
   );
 };

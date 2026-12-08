@@ -15,11 +15,16 @@ class LocalSentimentService
      * Negative keywords with weights.
      */
     protected array $negativeWords = [
-        // Urgent / Threat / Safety
+        // Urgent / Threat / Safety / Physical Harm
         'danger' => -0.95, 'dangerous' => -0.95, 'threat' => -0.9, 'threatening' => -0.9,
         'harassment' => -0.95, 'harassed' => -0.9, 'bullying' => -0.9, 'bullied' => -0.9,
         'unsafe' => -0.85, 'safety' => -0.5, 'violence' => -0.95, 'violent' => -0.95,
         'suicide' => -1.0, 'kill' => -1.0, 'die' => -0.9, 'abuse' => -0.95,
+        'electrical shock' => -0.9, 'electric shock' => -0.9, 'electrical hurt' => -0.85,
+        'electrocuted' => -0.95, 'electrocution' => -0.95, 'shocked' => -0.75,
+        'injured' => -0.8, 'injury' => -0.75, 'hurt' => -0.7, 'burned' => -0.75,
+        'sparking' => -0.7, 'exposed wire' => -0.8, 'live wire' => -0.85,
+        'hazard' => -0.75, 'hazardous' => -0.75, 'pain' => -0.6, 'scared' => -0.65, 'worried' => -0.5,
 
         // Strong Negative
         'terrible' => -0.8, 'horrible' => -0.8, 'awful' => -0.8, 'worst' => -0.8,
@@ -29,7 +34,7 @@ class LocalSentimentService
         'incompetent' => -0.7, 'useless' => -0.7, 'pathetic' => -0.8,
 
         // Moderate Negative
-        'broken' => -0.5, 'not working' => -0.5, 'malfunction' => -0.5,
+        'broken' => -0.5, 'damaged' => -0.45, 'not working' => -0.5, 'malfunction' => -0.5,
         'problem' => -0.3, 'issue' => -0.2, 'concern' => -0.15,
         'failed' => -0.5, 'failure' => -0.5, 'error' => -0.4,
         'wrong' => -0.3, 'bad' => -0.4, 'poor' => -0.4,
@@ -45,18 +50,94 @@ class LocalSentimentService
      * Positive keywords with weights.
      */
     protected array $positiveWords = [
-        'thank' => 0.4, 'thanks' => 0.4, 'grateful' => 0.5, 'appreciate' => 0.5,
+        'thank' => 0.4, 'thanks' => 0.4, 'thankfully' => 0.35, 'grateful' => 0.5, 'appreciate' => 0.5,
         'good' => 0.3, 'great' => 0.5, 'excellent' => 0.6, 'amazing' => 0.6,
         'wonderful' => 0.6, 'helpful' => 0.5, 'satisfied' => 0.4, 'pleased' => 0.4,
         'happy' => 0.5, 'love' => 0.4, 'best' => 0.5, 'perfect' => 0.6,
-        'resolved' => 0.3, 'fixed' => 0.3, 'improved' => 0.4, 'improvement' => 0.3,
-        'well' => 0.2, 'nice' => 0.3, 'kind' => 0.3, 'supportive' => 0.4,
+        'resolved' => 0.35, 'repaired' => 0.35, 'fixed' => 0.35, 'improved' => 0.4, 'improvement' => 0.3,
+        'safe' => 0.3, 'well' => 0.2, 'nice' => 0.3, 'kind' => 0.3, 'supportive' => 0.4,
         'please' => 0.1,
     ];
 
     /**
+     * Normalize minor spelling variations in safety/facility terminology for analysis
+     * without mutating the original student-authored text.
+     */
+    protected function normalizeAnalysisText(string $raw): string
+    {
+        $text = strtolower($raw);
+        $replacements = [
+            '/\belectrcal\b/u'   => 'electrical',
+            '/\belecrical\b/u'   => 'electrical',
+            '/\beletrical\b/u'   => 'electrical',
+            '/\belectrc\b/u'     => 'electric',
+            '/\binjuried\b/u'    => 'injured',
+            '/\binjry\b/u'       => 'injury',
+            '/\bharrassment\b/u' => 'harassment',
+            '/\belectrocutd\b/u' => 'electrocuted',
+        ];
+
+        return (string) preg_replace(array_keys($replacements), array_values($replacements), $text);
+    }
+
+    /**
+     * Detect whether the text explicitly states that nobody was injured or harmed.
+     */
+    protected function hasNegatedHarmClause(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(?:nobody|no\s+one|none\s+of\s+us|no\s+students?)\s+(?:was|were|got|has\s+been|have\s+been)?\s*(?:injured|hurt|harmed|shocked|electrocuted|burned)\b'
+            . '|\b(?:no|zero|without(?:\s+any)?)\s+(?:injuries|injury|harm|casualties|reported\s+injur(?:y|ies))\b'
+            . '|\bnot\s+(?:injured|hurt|harmed|shocked)\b/u',
+            $text
+        );
+    }
+
+    /**
+     * Detect whether the text reports an already-repaired or already-resolved hazard/issue.
+     */
+    protected function hasResolvedHazardClause(string $text): bool
+    {
+        return (bool) preg_match(
+            '/\b(?:already|has\s+already\s+been|have\s+already\s+been|was\s+already|has\s+been|was)\s+(?:repaired|fixed|resolved|replaced|addressed|restored)\b'
+            . '|\b(?:no\s+longer\s+(?:sparking|broken|damaged|leaking|exposed|hazardous))\b/u',
+            $text
+        );
+    }
+
+    /**
+     * Check whether a matched keyword/phrase is preceded by a negation cue within the same clause.
+     */
+    protected function isTermNegatedInText(string $text, string $term): bool
+    {
+        $quoted = preg_quote(strtolower(trim($term)), '/');
+        if ($quoted === '') {
+            return false;
+        }
+
+        // Look up to 4 words before the term within the same sentence/clause (no sentence boundary punctuation)
+        $pattern = '/\b(?:no|not|never|nobody|no\s+one|without|neither|none|hardly|scarcely)\b[^.!?;,\n]{0,35}\b' . $quoted . '\b/u';
+
+        return (bool) preg_match($pattern, $text);
+    }
+
+    /**
+     * Check if a phrase exists in text (using word boundaries for short/single words).
+     */
+    protected function containsPhrase(string $text, string $phrase): bool
+    {
+        $p = strtolower(trim($phrase));
+        if ($p === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/\b' . preg_quote($p, '/') . '\b/u', $text);
+    }
+
+    /**
      * Analyze a concern's title and description.
      *
+     * @param  array<int, array<string, mixed>>  $scopedPriorityTerms
      * @return array{
      *     sentiment_score: float,
      *     sentiment_label: string,
@@ -70,28 +151,51 @@ class LocalSentimentService
      *     api_tokens_used: int
      * }
      */
-    public function analyzeConcern(string $title, string $description, ?string $workflowType = null): array
-    {
-        $text = strtolower($title . ' ' . $description);
+    public function analyzeConcern(
+        string $title,
+        string $description,
+        ?string $workflowType = null,
+        array $scopedPriorityTerms = []
+    ): array {
+        $text = $this->normalizeAnalysisText($title . ' ' . $description);
+        $hasNegatedHarm = $this->hasNegatedHarmClause($text);
+        $hasResolvedHazard = $this->hasResolvedHazardClause($text);
+        $harmTerms = ['hurt', 'injured', 'injury', 'shocked', 'electrocuted', 'electrocution', 'electrical shock', 'electric shock', 'electrical hurt', 'burned'];
 
-        // 1. Calculate Sentiment Score
+        // 1. Calculate Sentiment Score (negation-aware and resolved-context-aware)
         $score = 0.0;
         $matchCount = 0;
 
         foreach ($this->negativeWords as $word => $weight) {
-            $count = substr_count($text, $word);
-            if ($count > 0) {
-                $score += ($weight * $count);
-                $matchCount += $count;
+            if (!$this->containsPhrase($text, $word)) {
+                continue;
             }
+            if ($this->isTermNegatedInText($text, $word)) {
+                continue;
+            }
+            if ($hasNegatedHarm && in_array($word, $harmTerms, true)) {
+                continue;
+            }
+            if ($hasResolvedHazard && in_array($word, ['broken', 'damaged', 'hazard', 'hazardous', 'sparking', 'exposed wire', 'live wire', 'issue', 'problem', 'malfunction'], true)) {
+                continue;
+            }
+
+            $count = preg_match_all('/\b' . preg_quote($word, '/') . '\b/u', $text) ?: 1;
+            $score += ($weight * $count);
+            $matchCount += $count;
         }
 
         foreach ($this->positiveWords as $word => $weight) {
-            $count = substr_count($text, $word);
-            if ($count > 0) {
-                $score += ($weight * $count);
-                $matchCount += $count;
+            if (!$this->containsPhrase($text, $word)) {
+                continue;
             }
+            if ($this->isTermNegatedInText($text, $word)) {
+                continue;
+            }
+
+            $count = preg_match_all('/\b' . preg_quote($word, '/') . '\b/u', $text) ?: 1;
+            $score += ($weight * $count);
+            $matchCount += $count;
         }
 
         if ($matchCount > 0) {
@@ -99,19 +203,21 @@ class LocalSentimentService
         }
         $score = max(-1.0, min(1.0, round($score, 3)));
 
-        // Determine emotional tone label
-        $sentimentLabel = $this->getSentimentLabel($score, $text);
+        // Determine emotional tone label (strictly separate from priority)
+        $sentimentLabel = $this->getSentimentLabel($score, $text, $hasNegatedHarm, $hasResolvedHazard);
 
         // 2. Classify Issue Category & Subcategory
         $classification = $this->determineClassification($title, $description, $workflowType);
 
-        // 3. Determine Content-Based Priority (independent of urgent wording or mere anger)
+        // 3. Determine Content-Based Priority (independent of urgent wording or mere anger;
+        //    supplemented contextually by scoped institutional priority terms)
         $priorityAssessment = $this->determinePriority(
             $title,
             $description,
             $classification['issue_category'],
             $classification['issue_subcategory'],
-            $score
+            $score,
+            $scopedPriorityTerms
         );
 
         // 4. Generate Professional Concise Summary (max 300 chars)
@@ -139,17 +245,30 @@ class LocalSentimentService
     }
 
     /**
-     * Determine emotional tone label.
+     * Determine emotional tone label (strictly separate from priority).
      */
-    protected function getSentimentLabel(float $score, string $text): string
-    {
-        // High severity safety/threat words can flag urgent emotional tone
-        $severeThreatKeywords = [
-            'suicide', 'kill', 'threat', 'harassment', 'violence', 'danger', 'unsafe'
-        ];
+    protected function getSentimentLabel(
+        float $score,
+        string $text,
+        bool $hasNegatedHarm = false,
+        bool $hasResolvedHazard = false
+    ): string {
+        if (!$hasResolvedHazard) {
+            $severeThreatKeywords = [
+                'suicide', 'kill', 'threat', 'harassment', 'violence', 'danger', 'unsafe',
+                'electrocuted', 'electrocution', 'electrical shock', 'electric shock', 'electrical hurt',
+            ];
 
-        foreach ($severeThreatKeywords as $kw) {
-            if (str_contains($text, $kw)) {
+            foreach ($severeThreatKeywords as $kw) {
+                if (!$this->containsPhrase($text, $kw)) {
+                    continue;
+                }
+                if ($this->isTermNegatedInText($text, $kw)) {
+                    continue;
+                }
+                if ($hasNegatedHarm && in_array($kw, ['electrocuted', 'electrocution', 'electrical shock', 'electric shock', 'electrical hurt'], true)) {
+                    continue;
+                }
                 return 'urgent';
             }
         }
@@ -169,7 +288,10 @@ class LocalSentimentService
     public function determineClassification(string $title, string $description, ?string $workflowType = null): array
     {
         $taxonomy = config('classification.categories', []);
-        $text = strtolower($title . ' ' . $description);
+        $text = $this->normalizeAnalysisText($title . ' ' . $description);
+        $titleNormalized = $this->normalizeAnalysisText($title);
+        $hasNegatedHarm = $this->hasNegatedHarmClause($text);
+        $harmKeywords = ['injury', 'injured', 'electrical shock', 'electric shock', 'electrical hurt', 'electrocuted', 'electrocution', 'got shocked', 'electrical burn'];
 
         $bestCategory = 'Other / Needs Review';
         $bestSubcategory = 'Uncategorized / Needs Review';
@@ -201,10 +323,18 @@ class LocalSentimentService
                         ? (bool) preg_match('/\b' . preg_quote($kwLower, '/') . '\b/u', $text)
                         : str_contains($text, $kwLower);
                     if ($matched) {
+                        // Skip negated injury terms when evaluating Safety and Security
+                        if (
+                            $subcategory === 'Safety and Security'
+                            && in_array($kwLower, $harmKeywords, true)
+                            && ($hasNegatedHarm || $this->isTermNegatedInText($text, $kwLower))
+                        ) {
+                            continue;
+                        }
                         // Longer terms give higher weight
                         $weight = str_contains($kwLower, ' ') ? 3 : 1;
                         // Title matches give 2x weight
-                        if (str_contains(strtolower($title), $kwLower)) {
+                        if (str_contains($titleNormalized, $kwLower)) {
                             $weight *= 2;
                         }
                         $subScore += $weight;
@@ -228,8 +358,15 @@ class LocalSentimentService
             }
         }
 
+        $wordCount = str_word_count(trim($title . ' ' . $description));
+
         if ($highestScore > 0) {
-            $confidence = min(0.95, round(0.65 + ($highestScore * 0.05), 2));
+            // Keep confidence honest for very short/ambiguous inputs instead of artificially inflating it
+            if ($wordCount <= 4 && count(array_unique($matchedKeywords)) <= 1) {
+                $confidence = 0.55;
+            } else {
+                $confidence = min(0.95, round(0.65 + ($highestScore * 0.05), 2));
+            }
             $matchedList = implode(', ', array_unique(array_slice($matchedKeywords, 0, 4)));
             $explanation = "Classified as {$bestCategory} > {$bestSubcategory} based on keywords: {$matchedList}.";
         } else {
@@ -264,37 +401,74 @@ class LocalSentimentService
 
     /**
      * Determine content-based priority without falling for superficial urgency adjectives.
+     * Supports negation awareness, resolved-hazard detection, and contextual supplementation
+     * from Dean/Department Staff configured priority terms without keyword-only Critical bypasses.
+     *
+     * @param  array<int, array<string, mixed>>  $scopedPriorityTerms
      */
     public function determinePriority(
         string $title,
         string $description,
         string $category,
         string $subcategory,
-        float $sentimentScore
+        float $sentimentScore,
+        array $scopedPriorityTerms = []
     ): array {
-        $text = strtolower($title . ' ' . $description);
+        $text = $this->normalizeAnalysisText($title . ' ' . $description);
+        $hasNegatedHarm = $this->hasNegatedHarmClause($text);
+        $hasResolvedHazard = $this->hasResolvedHazardClause($text);
 
-        // 1. Critical Priority Assessment (Immediate hazard, safety risk, security breach, total outage)
+        // 0. Already repaired / resolved electrical or facility hazard (unless an active unnegated injury is reported)
+        $hasActiveUnnegatedInjury = !$hasNegatedHarm && (bool) preg_match(
+            '/\b(?:got\s+shocked|electrical\s+shock|electric\s+shock|electrical\s+hurt|electrocuted|electrocution|electrical\s+burn|bleeding|physical\s+assault|punched|punching|beaten)\b/u',
+            $text
+        );
+
+        if ($hasResolvedHazard && !$hasActiveUnnegatedInjury) {
+            return [
+                'priority'    => 'low',
+                'explanation' => 'Low priority: Reported issue or hazard has already been repaired or resolved; no active safety threat remains.',
+            ];
+        }
+
+        // 1. Critical Priority Assessment (Immediate hazard, active injury, safety risk, security breach, total outage)
+        $injurySpecificPatterns = [
+            'injury', 'injured', 'electrical shock', 'electric shock', 'electrical hurt',
+            'electrocuted', 'electrocution', 'got shocked', 'electrical burn', 'bleeding', 'swollen',
+        ];
         $safetyHazardPatterns = [
-            'fire', 'electrical spark', 'sparking', 'exposed wire', 'gas leak', 'structural damage',
-            'hazard', 'physical threat', 'harassment', 'violence', 'suicide', 'weapon', 'injury', 'collapse',
-            'punching', 'punched', 'punching my face', 'assault', 'physical assault', 'swollen', 'bleeding', 'beaten', 'attack', 'physical fight'
+            'fire', 'electrical spark', 'sparking', 'exposed wire', 'live wire', 'gas leak', 'structural damage',
+            'hazard', 'physical threat', 'harassment', 'violence', 'suicide', 'weapon', 'injury', 'injured', 'collapse',
+            'electrical shock', 'electric shock', 'electrical hurt', 'electrocuted', 'electrocution', 'got shocked', 'electrical burn',
+            'punching', 'punched', 'punching my face', 'assault', 'physical assault', 'swollen', 'bleeding', 'beaten', 'attack', 'physical fight',
         ];
         foreach ($safetyHazardPatterns as $pattern) {
-            if (str_contains($text, $pattern)) {
-                return [
-                    'priority'    => 'critical',
-                    'explanation' => "Critical priority: Immediate safety hazard or physical risk detected ('{$pattern}').",
-                ];
+            if (!str_contains($text, $pattern)) {
+                continue;
             }
+            if ($this->isTermNegatedInText($text, $pattern)) {
+                continue;
+            }
+            if ($hasNegatedHarm && in_array($pattern, $injurySpecificPatterns, true)) {
+                continue;
+            }
+            // If only generic "hazard" appears alongside a non-injury damaged outlet description, let Step 2a classify as High
+            if ($pattern === 'hazard' && !$hasActiveUnnegatedInjury && (bool) preg_match('/\b(?:potential|possible)\s+(?:safety\s+)?hazard\b/u', $text)) {
+                continue;
+            }
+
+            return [
+                'priority'    => 'critical',
+                'explanation' => "Critical priority: Immediate safety hazard or physical risk detected ('{$pattern}').",
+            ];
         }
 
         $securityBreachPatterns = [
             'ransomware', 'malware spreading', 'virus spreading', 'data breach',
-            'hacked database', 'confidential leak', 'credentials leaked', 'mass infection'
+            'hacked database', 'confidential leak', 'credentials leaked', 'mass infection',
         ];
         foreach ($securityBreachPatterns as $pattern) {
-            if (str_contains($text, $pattern)) {
+            if (str_contains($text, $pattern) && !$this->isTermNegatedInText($text, $pattern)) {
                 return [
                     'priority'    => 'critical',
                     'explanation' => "Critical priority: Active security outbreak or data breach detected ('{$pattern}').",
@@ -304,10 +478,10 @@ class LocalSentimentService
 
         $totalOutagePatterns = [
             'entire campus', 'campus-wide', 'whole university', 'total blackout', 'all buildings without power',
-            'campus network blackout', 'all servers down'
+            'campus network blackout', 'all servers down',
         ];
         foreach ($totalOutagePatterns as $pattern) {
-            if (str_contains($text, $pattern)) {
+            if (str_contains($text, $pattern) && !$this->isTermNegatedInText($text, $pattern)) {
                 return [
                     'priority'    => 'critical',
                     'explanation' => "Critical priority: Institution-wide service outage or blackout ('{$pattern}').",
@@ -315,13 +489,28 @@ class LocalSentimentService
             }
         }
 
-        // 2. High Priority Assessment (Department/lab wide disruption, essential service down, exam blocker)
+        // 2a. Potential unaddressed electrical/facility hazard WITHOUT active injury -> High (not automatic Critical)
+        $potentialHazardPatterns = [
+            'damaged electrical outlet', 'broken electrical outlet', 'damaged outlet', 'broken outlet',
+            'loose electrical outlet', 'cracked outlet', 'frayed wire', 'faulty outlet', 'faulty wiring',
+            'short circuit', 'potential hazard', 'possible hazard',
+        ];
+        foreach ($potentialHazardPatterns as $pattern) {
+            if (str_contains($text, $pattern) && !$this->isTermNegatedInText($text, $pattern)) {
+                return [
+                    'priority'    => 'high',
+                    'explanation' => "High priority: Potential unaddressed electrical or facility hazard ('{$pattern}') reported without active injury; prompt inspection recommended.",
+                ];
+            }
+        }
+
+        // 2b. High Priority Assessment (Department/lab wide disruption, essential service down, exam blocker)
         $labDisruptionPatterns = [
             'entire lab', 'whole lab', 'all computers in lab', 'all pcs in lab', 'all workstations',
-            'department-wide', 'multiple classrooms', 'cannot hold class', 'class cancelled', 'class suspended'
+            'department-wide', 'multiple classrooms', 'cannot hold class', 'class cancelled', 'class suspended',
         ];
         foreach ($labDisruptionPatterns as $pattern) {
-            if (str_contains($text, $pattern)) {
+            if (str_contains($text, $pattern) && !$this->isTermNegatedInText($text, $pattern)) {
                 return [
                     'priority'    => 'high',
                     'explanation' => "High priority: Department or laboratory-wide operational disruption ('{$pattern}').",
@@ -333,10 +522,10 @@ class LocalSentimentService
             'enrollment system down', 'enrollment portal offline', 'portal is down', 'portal offline',
             'lms is down', 'grading system down', 'cashier offline', 'cashier system down',
             'cannot take exam', 'ongoing exam', 'midterm exam', 'final exam', 'exam blocked',
-            'auto-submitted', 'auto-submit', 'auto submit', 'quiz', 'examination', 'test disruption', 'unanswered questions'
+            'auto-submitted', 'auto-submit', 'auto submit', 'quiz', 'examination', 'test disruption', 'unanswered questions',
         ];
         foreach ($essentialServicePatterns as $pattern) {
-            if (str_contains($text, $pattern)) {
+            if (str_contains($text, $pattern) && !$this->isTermNegatedInText($text, $pattern)) {
                 return [
                     'priority'    => 'high',
                     'explanation' => "High priority: Disruption to essential institutional systems or active examinations ('{$pattern}').",
@@ -345,31 +534,114 @@ class LocalSentimentService
         }
 
         // 3. Low Priority Assessment (General questions, minor info, routine requests)
-        if ($category === 'Other / Needs Review' || $subcategory === 'General Inquiries') {
-            return [
-                'priority'    => 'low',
-                'explanation' => "Low priority: Routine informational inquiry or general feedback with minimal operational impact.",
-            ];
-        }
-
-        $minorInquiryPatterns = [
-            'how to', 'inquiry', 'general question', 'where can i', 'lost and found', 'id renewal',
-            'clearance procedure', 'schedule inquiry'
+        $baseResult = [
+            'priority'    => 'medium',
+            'explanation' => 'Medium priority: Localized issue affecting an individual student, workstation, or campus facility.',
         ];
-        foreach ($minorInquiryPatterns as $pattern) {
-            if (str_contains($text, $pattern) && !str_contains($text, 'exam') && !str_contains($text, 'broken')) {
-                return [
-                    'priority'    => 'low',
-                    'explanation' => "Low priority: Routine administrative question or request for information.",
-                ];
+
+        if ($category === 'Other / Needs Review' || $subcategory === 'General Inquiries') {
+            $baseResult = [
+                'priority'    => 'low',
+                'explanation' => 'Low priority: Routine informational inquiry or general feedback with minimal operational impact.',
+            ];
+        } else {
+            $minorInquiryPatterns = [
+                'how to', 'inquiry', 'general question', 'where can i', 'lost and found', 'id renewal',
+                'clearance procedure', 'schedule inquiry',
+            ];
+            foreach ($minorInquiryPatterns as $pattern) {
+                if (str_contains($text, $pattern) && !str_contains($text, 'exam') && !str_contains($text, 'broken')) {
+                    $baseResult = [
+                        'priority'    => 'low',
+                        'explanation' => 'Low priority: Routine administrative question or request for information.',
+                    ];
+                    break;
+                }
             }
         }
 
-        // 4. Medium Priority (Default for localized issues, single machine, classroom fixture)
-        return [
-            'priority'    => 'medium',
-            'explanation' => "Medium priority: Localized issue affecting an individual student, workstation, or campus facility.",
-        ];
+        // 4. Contextual Supplementation from Dean / Department Staff Configured Priority Terms (Part C)
+        //    - Never overrides negation or resolved status.
+        //    - Never performs a keyword-only Critical classification without corroborating severity context.
+        if (!empty($scopedPriorityTerms)) {
+            $baseResult = $this->applyContextualPriorityTerms($text, $category, $baseResult, $scopedPriorityTerms, $hasNegatedHarm, $hasResolvedHazard);
+        }
+
+        return $baseResult;
+    }
+
+    /**
+     * Supplement baseline priority using active institutional priority terms while enforcing
+     * contextual safeguards (negation check, resolved check, and no keyword-only Critical jump).
+     *
+     * @param  array{priority: string, explanation: string}  $baseResult
+     * @param  array<int, array<string, mixed>>              $scopedPriorityTerms
+     * @return array{priority: string, explanation: string}
+     */
+    protected function applyContextualPriorityTerms(
+        string $text,
+        string $category,
+        array $baseResult,
+        array $scopedPriorityTerms,
+        bool $hasNegatedHarm,
+        bool $hasResolvedHazard
+    ): array {
+        if ($hasResolvedHazard) {
+            return $baseResult;
+        }
+
+        $rank = ['low' => 1, 'medium' => 2, 'high' => 3, 'critical' => 4];
+        $currentPriority = $baseResult['priority'];
+        $bestSuggested = null;
+        $matchedTermLabel = null;
+
+        // Corroborating high-impact context required before any configured term can reach 'critical'
+        $hasCorroboratingSeverity = !$hasNegatedHarm && (bool) preg_match(
+            '/\b(?:multiple\s+students|entire\s+class|urgent\s+safety|emergency|danger|unsafe|injury|injured|cannot\s+access|outage|down|blocked|widespread|severe)\b/u',
+            $text
+        );
+
+        foreach ($scopedPriorityTerms as $termItem) {
+            $rawTerm = (string) ($termItem['term'] ?? '');
+            $normTerm = strtolower(trim((string) ($termItem['normalized_term'] ?? $rawTerm)));
+            if ($normTerm === '' || !$this->containsPhrase($text, $normTerm)) {
+                continue;
+            }
+
+            // Respect negation around the configured term
+            if ($this->isTermNegatedInText($text, $normTerm)) {
+                continue;
+            }
+
+            // Respect optional issue_category scope on the configured term
+            $termCat = trim((string) ($termItem['issue_category'] ?? ''));
+            if ($termCat !== '' && strcasecmp($termCat, $category) !== 0 && $category !== 'Other / Needs Review') {
+                continue;
+            }
+
+            $rec = strtolower(trim((string) ($termItem['recommended_priority'] ?? 'medium')));
+            if (!isset($rank[$rec])) {
+                continue;
+            }
+
+            // Never allow keyword-only Critical classification without corroborating severity context
+            $effectiveRec = ($rec === 'critical' && !$hasCorroboratingSeverity) ? 'high' : $rec;
+
+            if ($bestSuggested === null || $rank[$effectiveRec] > $rank[$bestSuggested]) {
+                $bestSuggested = $effectiveRec;
+                $matchedTermLabel = $rawTerm !== '' ? $rawTerm : $normTerm;
+            }
+        }
+
+        if ($bestSuggested !== null && $rank[$bestSuggested] > $rank[$currentPriority]) {
+            $labelUpper = ucfirst($bestSuggested);
+            return [
+                'priority'    => $bestSuggested,
+                'explanation' => "{$labelUpper} priority: Supplemented by configured institutional priority term ('{$matchedTermLabel}') evaluated in sentence context.",
+            ];
+        }
+
+        return $baseResult;
     }
 
     /**

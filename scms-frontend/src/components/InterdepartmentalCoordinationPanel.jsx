@@ -20,6 +20,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import api from '../api';
+import ConfirmActionModal from './ConfirmActionModal';
 
 const ACCESS_MODE_LABELS = {
   primary: { label: 'Primary Responsible Office', color: 'bg-blue-100 text-blue-800 border-blue-200' },
@@ -118,6 +119,10 @@ export const CoordinationActionBanners = ({ concern, routePrefix = '/dept-staff'
   // PCO Approver decision state
   const [approverActionMode, setApproverActionMode] = useState({}); // { [reqId]: 'approve' | 'clarify' | 'reject' }
   const [approverNotes, setApproverNotes] = useState({});
+
+  // Cancel PCO approval request modal state
+  const [cancelPcoTarget, setCancelPcoTarget] = useState(null);
+  const [cancelPcoError, setCancelPcoError] = useState('');
 
   if (!coord) return null;
 
@@ -296,18 +301,24 @@ export const CoordinationActionBanners = ({ concern, routePrefix = '/dept-staff'
     }
   };
 
-  const handleCancelPcoRequest = async (req) => {
-    const reason = window.prompt('Enter reason for cancelling this PCO approval request (optional):', 'Cancelled by PCO.');
-    if (reason === null) return;
+  const handleCancelPcoRequest = (req) => {
+    setCancelPcoError('');
+    setCancelPcoTarget(req);
+  };
+
+  const executeCancelPcoRequest = async (reason) => {
+    if (!cancelPcoTarget) return;
     setErrorMsg('');
-    setSubmitting(`cancel_pco_${req.id}`);
+    setCancelPcoError('');
+    setSubmitting(`cancel_pco_${cancelPcoTarget.id}`);
     try {
-      await api.post(`${routePrefix}/concerns/${concern.concern_id}/pco-approvals/${req.id}/cancel`, {
-        decision_notes: reason,
+      await api.post(`${routePrefix}/concerns/${concern.concern_id}/pco-approvals/${cancelPcoTarget.id}/cancel`, {
+        decision_notes: reason ?? '',
       });
+      setCancelPcoTarget(null);
       onRefresh?.();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to cancel PCO approval request.');
+      setCancelPcoError(err.response?.data?.message || 'Failed to cancel PCO approval request.');
     } finally {
       setSubmitting('');
     }
@@ -1122,6 +1133,29 @@ export const CoordinationActionBanners = ({ concern, routePrefix = '/dept-staff'
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(cancelPcoTarget)}
+        eyebrow="PCO Approval Workflow"
+        iconType="cancel"
+        title="Cancel PCO Approval Request"
+        description="Are you sure you want to cancel this pending PCO departmental approval request?"
+        confirmLabel="Cancel Request"
+        variant="danger"
+        showInput={true}
+        inputLabel="Reason for cancelling this PCO approval request (optional)"
+        inputPlaceholder="Enter cancellation reason..."
+        defaultInputValue="Cancelled by PCO."
+        loading={Boolean(cancelPcoTarget && submitting === `cancel_pco_${cancelPcoTarget.id}`)}
+        error={cancelPcoError}
+        onConfirm={executeCancelPcoRequest}
+        onCancel={() => {
+          if (!submitting) {
+            setCancelPcoTarget(null);
+            setCancelPcoError('');
+          }
+        }}
+      />
     </div>
   );
 };
@@ -1330,6 +1364,10 @@ export const CoordinationOwnershipSidebarCard = ({ concern, routePrefix = '/dept
   // Toggle transfer history
   const [showHistory, setShowHistory] = useState(false);
 
+  // Styled confirmation modal state for sidebar actions
+  const [sidebarConfirmModal, setSidebarConfirmModal] = useState(null);
+  const [sidebarConfirmError, setSidebarConfirmError] = useState('');
+
   useEffect(() => {
     const loadDepts = async () => {
       try {
@@ -1396,22 +1434,22 @@ export const CoordinationOwnershipSidebarCard = ({ concern, routePrefix = '/dept
     }
   };
 
-  const handleCancelPendingTransfer = async () => {
+  const handleCancelPendingTransfer = () => {
     if (!pendingTransfer) return;
-    const notes = window.prompt('Enter reason for cancelling this pending transfer request (optional):', 'Cancelled by initiating department.');
-    if (notes === null) return;
-    setErrorMsg('');
-    setSubmitting('cancel_transfer');
-    try {
-      await api.post(`${routePrefix}/concerns/${concern.concern_id}/transfers/${pendingTransfer.id}/cancel`, {
-        decision_notes: notes,
-      });
-      onRefresh?.();
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to cancel pending transfer.');
-    } finally {
-      setSubmitting('');
-    }
+    setSidebarConfirmError('');
+    setSidebarConfirmModal({
+      type: 'cancel_transfer',
+      eyebrow: 'Ownership Transfer',
+      iconType: 'transfer',
+      title: 'Cancel Pending Transfer Request',
+      description: 'Are you sure you want to cancel this pending ownership transfer request? Your department will retain primary ownership.',
+      confirmLabel: 'Cancel Transfer',
+      variant: 'warning',
+      showInput: true,
+      inputLabel: 'Reason for cancelling this pending transfer request (optional)',
+      inputPlaceholder: 'Enter cancellation reason...',
+      defaultInputValue: 'Cancelled by initiating department.',
+    });
   };
 
   const handleRequestCollaboration = async (e) => {
@@ -1436,23 +1474,59 @@ export const CoordinationOwnershipSidebarCard = ({ concern, routePrefix = '/dept
     }
   };
 
-  const handleCompleteCollaboration = async (collab) => {
-    const notes = window.prompt(
-      'Provide a brief summary of your completed departmental assistance (optional):',
-      'Requested departmental verification/assistance completed.'
-    );
-    if (notes === null) return;
+  const handleCompleteCollaboration = (collab) => {
+    setSidebarConfirmError('');
+    setSidebarConfirmModal({
+      type: 'complete_collab',
+      collab,
+      eyebrow: 'Department Collaboration',
+      iconType: 'resolve',
+      title: 'Mark Departmental Assistance Completed',
+      description: 'Confirm that your department has completed its requested assistance on this concern.',
+      confirmLabel: 'Mark Completed',
+      variant: 'success',
+      showInput: true,
+      inputLabel: 'Brief summary of completed departmental assistance (optional)',
+      inputPlaceholder: 'Summarize completed verification or assistance...',
+      defaultInputValue: 'Requested departmental verification/assistance completed.',
+    });
+  };
+
+  const executeSidebarConfirm = async (notes) => {
+    if (!sidebarConfirmModal) return;
     setErrorMsg('');
-    setSubmitting(`complete_collab_${collab.id}`);
-    try {
-      await api.post(`${routePrefix}/concerns/${concern.concern_id}/collaborations/${collab.id}/complete`, {
-        response_notes: notes,
-      });
-      onRefresh?.();
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to mark collaboration completed.');
-    } finally {
-      setSubmitting('');
+    setSidebarConfirmError('');
+
+    if (sidebarConfirmModal.type === 'cancel_transfer' && pendingTransfer) {
+      setSubmitting('cancel_transfer');
+      try {
+        await api.post(`${routePrefix}/concerns/${concern.concern_id}/transfers/${pendingTransfer.id}/cancel`, {
+          decision_notes: notes ?? '',
+        });
+        setSidebarConfirmModal(null);
+        onRefresh?.();
+      } catch (err) {
+        setSidebarConfirmError(err.response?.data?.message || 'Failed to cancel pending transfer.');
+      } finally {
+        setSubmitting('');
+      }
+      return;
+    }
+
+    if (sidebarConfirmModal.type === 'complete_collab' && sidebarConfirmModal.collab) {
+      const collab = sidebarConfirmModal.collab;
+      setSubmitting(`complete_collab_${collab.id}`);
+      try {
+        await api.post(`${routePrefix}/concerns/${concern.concern_id}/collaborations/${collab.id}/complete`, {
+          response_notes: notes ?? '',
+        });
+        setSidebarConfirmModal(null);
+        onRefresh?.();
+      } catch (err) {
+        setSidebarConfirmError(err.response?.data?.message || 'Failed to mark collaboration completed.');
+      } finally {
+        setSubmitting('');
+      }
     }
   };
 
@@ -1873,6 +1947,29 @@ export const CoordinationOwnershipSidebarCard = ({ concern, routePrefix = '/dept
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(sidebarConfirmModal)}
+        eyebrow={sidebarConfirmModal?.eyebrow || ''}
+        iconType={sidebarConfirmModal?.iconType || ''}
+        title={sidebarConfirmModal?.title || ''}
+        description={sidebarConfirmModal?.description || ''}
+        confirmLabel={sidebarConfirmModal?.confirmLabel || 'Confirm'}
+        variant={sidebarConfirmModal?.variant || 'primary'}
+        showInput={Boolean(sidebarConfirmModal?.showInput)}
+        inputLabel={sidebarConfirmModal?.inputLabel}
+        inputPlaceholder={sidebarConfirmModal?.inputPlaceholder}
+        defaultInputValue={sidebarConfirmModal?.defaultInputValue || ''}
+        loading={Boolean(submitting)}
+        error={sidebarConfirmError}
+        onConfirm={executeSidebarConfirm}
+        onCancel={() => {
+          if (!submitting) {
+            setSidebarConfirmModal(null);
+            setSidebarConfirmError('');
+          }
+        }}
+      />
     </div>
   );
 };

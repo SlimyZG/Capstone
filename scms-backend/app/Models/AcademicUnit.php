@@ -27,4 +27,12 @@ class AcademicUnit extends Model
     {
         return $this->hasMany(Concern::class);
     }
+
+    /**
+     * Get all configured academic programs belonging to this academic unit.
+     */
+    public function programs(): HasMany
+    {
+        return $this->hasMany(Program::class);
+    }
 }

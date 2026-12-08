@@ -21,6 +21,14 @@ class ConcernController extends Controller
         'priority_overridden_at',
         'ai_priority',
         'ai_priority_explanation',
+        'effective_priority',
+        'is_sla_priority_escalated',
+        'is_critical_sla_escalated',
+        'sla_priority_escalated_at',
+        'sla_priority_escalation_reason',
+        'sla_priority_overdue_hours',
+        'sla_priority_escalation_stage',
+        'priority_escalations',
         'classification_explanation',
         'is_priority_overridden',
         'recurring_incident_id',
@@ -286,12 +294,22 @@ class ConcernController extends Controller
             // Phase 1 AI Analysis: Compute deterministic LocalSentimentService baseline FIRST (~6ms)
             // so Concern::create() always persists a complete baseline summary, category, priority, and sentiment
             // before any external Gemini HTTP call is attempted.
+            $scopedPriorityTerms = [];
+            try {
+                $scopedPriorityTerms = \App\Models\PriorityTerm::activeForScope(
+                    $academicUnitId ? (int) $academicUnitId : null,
+                    $deptId ? (int) $deptId : null
+                )->toArray();
+            } catch (\Throwable $pte) {
+                $scopedPriorityTerms = [];
+            }
+
             $localAnalysisMs = 0.0;
             $localResult = null;
             try {
                 $localStartHr = hrtime(true);
                 $localService = app(\App\Services\LocalSentimentService::class);
-                $localResult = $localService->analyzeConcern($validated['title'], $validated['description'], $workflowType);
+                $localResult = $localService->analyzeConcern($validated['title'], $validated['description'], $workflowType, $scopedPriorityTerms);
                 $localAnalysisMs = round((hrtime(true) - $localStartHr) / 1e6, 2);
             } catch (\Throwable $le) {
                 \Illuminate\Support\Facades\Log::error('Local baseline analysis failed prior to create: ' . $le->getMessage());
@@ -315,6 +333,7 @@ class ConcernController extends Controller
                 'sentiment_score'            => $localResult['sentiment_score'] ?? null,
                 'sentiment_label'            => $localResult['sentiment_label'] ?? null,
                 'priority'                   => $localResult['priority_suggestion'] ?? 'medium',
+                'effective_priority'         => $localResult['priority_suggestion'] ?? 'medium',
                 'ai_priority'                => $localResult['priority_suggestion'] ?? 'medium',
                 'ai_priority_explanation'    => $localResult['priority_explanation'] ?? null,
                 'is_priority_overridden'     => false,
@@ -402,7 +421,7 @@ class ConcernController extends Controller
             } else {
                 $geminiAttempted = $geminiAvailable;
                 $geminiStartHr = hrtime(true);
-                $geminiResult  = $geminiService->analyzeConcern($concern->title, $concern->description, $workflowType);
+                $geminiResult  = $geminiService->analyzeConcern($concern->title, $concern->description, $workflowType, $scopedPriorityTerms ?? []);
                 $geminiApiMs   = round((hrtime(true) - $geminiStartHr) / 1e6, 2);
                 $geminiMetrics = method_exists($geminiService, 'getLastCallMetrics')
                     ? $geminiService->getLastCallMetrics()
@@ -444,6 +463,7 @@ class ConcernController extends Controller
                     'sentiment_score'            => $sentimentScore,
                     'sentiment_label'            => $sentimentLabel,
                     'priority'                   => $aiPriority,
+                    'effective_priority'         => $aiPriority,
                     'ai_priority'                => $aiPriority,
                     'ai_priority_explanation'    => $aiPriorityExplanation,
                     'is_priority_overridden'     => false,
@@ -877,6 +897,12 @@ class ConcernController extends Controller
             ->where('student_id', $request->user()->id)
             ->firstOrFail();
 
+        if (!in_array($concern->status, ['pending', 'in_progress', 'returned'], true)) {
+            return response()->json([
+                'message' => "This concern cannot be withdrawn from its current status ('{$concern->status}').",
+            ], 422);
+        }
+
         $concern->update([
             'status' => 'withdrawn',
             'last_updated' => now(),
@@ -910,6 +936,13 @@ class ConcernController extends Controller
 
         $concern->update([
             'status' => 'pending',
+            'effective_priority' => $concern->priority,
+            'is_sla_priority_escalated' => false,
+            'is_critical_sla_escalated' => false,
+            'sla_priority_escalated_at' => null,
+            'sla_priority_escalation_reason' => null,
+            'sla_priority_overdue_hours' => null,
+            'sla_priority_escalation_stage' => null,
             'last_updated' => now(),
         ]);
 

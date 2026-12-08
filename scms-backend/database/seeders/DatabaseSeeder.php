@@ -40,7 +40,20 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($academicUnits as $unitName) {
-            AcademicUnit::create(['name' => $unitName]);
+            AcademicUnit::firstOrCreate(['name' => $unitName]);
+        }
+
+        // 2b. Seed initial configured Program (BSIT under Computer Studies)
+        $ccsUnit = AcademicUnit::where('name', 'Computer Studies')->first();
+        if ($ccsUnit) {
+            \App\Models\Program::firstOrCreate(
+                ['code' => 'BSIT'],
+                [
+                    'academic_unit_id' => $ccsUnit->id,
+                    'name' => 'Bachelor of Science in Information Technology',
+                    'is_active' => true,
+                ]
+            );
         }
 
         // 3. Seed 13 Administrative & Operational Departments

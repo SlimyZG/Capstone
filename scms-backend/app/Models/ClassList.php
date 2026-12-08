@@ -9,6 +9,7 @@ class ClassList extends Model
     protected $fillable = [
         'student_id_number',
         'academic_unit_id',
+        'program_id',
         'last_name',
         'first_name',
         'middle_initial',
@@ -27,6 +28,11 @@ class ClassList extends Model
     public function academicUnit()
     {
         return $this->belongsTo(AcademicUnit::class);
+    }
+
+    public function program()
+    {
+        return $this->belongsTo(Program::class);
     }
 
     /**

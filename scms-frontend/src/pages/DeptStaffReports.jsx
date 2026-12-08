@@ -756,7 +756,13 @@ const DeptStaffReports = () => {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1.5">
-                            <PriorityBadge priority={item.priority} size="xs" />
+                            <PriorityBadge
+                              priority={item.effective_priority || item.priority}
+                              isOverridden={item.is_priority_overridden}
+                              isSlaEscalated={item.is_sla_priority_escalated}
+                              isCriticalSlaEscalated={item.is_critical_sla_escalated}
+                              size="xs"
+                            />
                             <StatusBadge status={item.status} size="xs" />
                           </div>
                         </td>
@@ -1059,7 +1065,15 @@ const DeptStaffReports = () => {
                           </div>
                         </td>
                         <td className="px-4 py-3"><StatusBadge status={c.status} size="xs" /></td>
-                        <td className="px-4 py-3"><PriorityBadge priority={c.priority} size="xs" /></td>
+                        <td className="px-4 py-3">
+                          <PriorityBadge
+                            priority={c.effective_priority || c.priority}
+                            isOverridden={c.is_priority_overridden}
+                            isSlaEscalated={c.is_sla_priority_escalated}
+                            isCriticalSlaEscalated={c.is_critical_sla_escalated}
+                            size="xs"
+                          />
+                        </td>
                         <td className="px-4 py-3 capitalize text-[#64748B]">{c.sentiment_label ?? '—'}</td>
                         <td className="px-4 py-3 text-[#0F172A]">{c.student?.name ?? '—'}</td>
                         <td className="px-4 py-3 text-[#64748B] whitespace-nowrap">

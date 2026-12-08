@@ -52,9 +52,10 @@ return [
             ],
             'Personnel / Staff Grievance' => ['personnel', 'employee', 'staff attitude', 'rude staff', 'staff member', 'office staff', 'rudeness', 'service attitude', 'teller', 'rude cashier', 'rude employee'],
             'Campus Facilities' => ['restroom', 'toilet', 'cr', 'canteen', 'cafeteria', 'hallway', 'corridor', 'drinking fountain', 'elevator', 'ventilation', 'ac', 'aircon', 'air conditioning', 'air conditioner'],
-            'Maintenance' => ['maintenance', 'broken chair', 'broken desk', 'light bulb', 'leak', 'plumbing', 'electrical', 'wire', 'water'],
+            'Maintenance' => ['maintenance', 'broken chair', 'broken desk', 'light bulb', 'leak', 'plumbing', 'electrical', 'electrical outlet', 'damaged outlet', 'broken outlet', 'outlet', 'wiring', 'wire', 'water'],
             'Safety and Security' => [
-                'security', 'guard', 'csu', 'safety', 'theft', 'stolen', 'hazard', 'fire hazard', 'emergency', 'harassment', 'threat', 'injury',
+                'security', 'guard', 'csu', 'safety', 'theft', 'stolen', 'hazard', 'fire hazard', 'emergency', 'harassment', 'threat', 'injury', 'injured',
+                'electrical shock', 'electric shock', 'electrical hurt', 'electrocuted', 'electrocution', 'got shocked', 'electrical burn', 'exposed wire', 'live wire', 'sparking', 'short circuit',
                 'assault', 'physical assault', 'violence', 'punching', 'punched', 'attack', 'attacked', 'bleeding', 'swollen', 'physical fight'
             ],
             'Other Operational Concerns' => ['clinic', 'health services', 'medical clinic', 'first aid', 'parking', 'lost and found', 'missing', 'missing item', 'lost item'],

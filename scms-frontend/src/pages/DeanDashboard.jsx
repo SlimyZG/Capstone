@@ -10,6 +10,7 @@ import PriorityBadge from '../components/PriorityBadge';
 import SlaStatusBadge from '../components/SlaStatusBadge';
 import EmptyState from '../components/EmptyState';
 import LoadingSpinner from '../components/LoadingSpinner';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 
 const DeanDashboard = () => {
   const { user } = useAuth();
@@ -20,9 +21,11 @@ const DeanDashboard = () => {
   const [stats, setStats] = useState({ total_students: 0, reports_generated: 0 });
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState('');
+  const [resolveTargetId, setResolveTargetId] = useState(null);
+  const [resolveError, setResolveError] = useState('');
 
-  useEffect(() => { 
-    fetchInbox(); 
+  useEffect(() => {
+    fetchInbox();
     fetchRecurring();
   }, []);
 
@@ -48,14 +51,21 @@ const DeanDashboard = () => {
     }
   };
 
-  const handleResolve = async (concernId) => {
-    if (!window.confirm('Resolve this concern?')) return;
-    setActionLoading(concernId.toString());
+  const handleResolve = (concernId) => {
+    setResolveError('');
+    setResolveTargetId(concernId);
+  };
+
+  const executeResolve = async () => {
+    if (!resolveTargetId) return;
+    setResolveError('');
+    setActionLoading(resolveTargetId.toString());
     try {
-      await api.post(`/dean/concerns/${concernId}/resolve`);
+      await api.post(`/dean/concerns/${resolveTargetId}/resolve`);
+      setResolveTargetId(null);
       fetchInbox();
     } catch (err) {
-      alert(err.response?.data?.message || 'Action failed.');
+      setResolveError(err.response?.data?.message || 'Action failed.');
     } finally {
       setActionLoading('');
     }
@@ -152,7 +162,7 @@ const DeanDashboard = () => {
                 priority.map((c) => (
                   <tr key={c.concern_id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-5 py-4 font-mono font-bold text-slate-700 whitespace-nowrap text-xs">
-                      <Link 
+                      <Link
                         to={`/dean/concerns/${c.concern_id}`}
                         className="text-[#1e3a8a] hover:underline"
                       >
@@ -174,7 +184,18 @@ const DeanDashboard = () => {
                       {c.title}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
-                      <PriorityBadge priority={c.priority} isOverridden={c.is_priority_overridden} size="xs" />
+                      <PriorityBadge
+                        priority={c.effective_priority || c.priority}
+                        isOverridden={c.is_priority_overridden}
+                        isSlaEscalated={c.is_sla_priority_escalated}
+                        isCriticalSlaEscalated={c.is_critical_sla_escalated}
+                        size="xs"
+                      />
+                      {c.is_sla_priority_escalated && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 capitalize">
+                          Original: {c.ai_priority || c.priority}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-1">
@@ -259,12 +280,11 @@ const DeanDashboard = () => {
                       {inc.title}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                        inc.recurrence_tier === 'major_critical' ? 'bg-red-600 text-white animate-pulse' :
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${inc.recurrence_tier === 'major_critical' ? 'bg-red-600 text-white animate-pulse' :
                         inc.recurrence_tier === 'critical' ? 'bg-red-100 text-red-700 border border-red-200' :
-                        inc.recurrence_tier === 'high' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
-                        'bg-blue-50 text-blue-700 border border-blue-200'
-                      }`}>
+                          inc.recurrence_tier === 'high' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
+                            'bg-blue-50 text-blue-700 border border-blue-200'
+                        }`}>
                         {inc.recurrence_tier?.replace('_', ' ')}
                       </span>
                     </td>
@@ -289,6 +309,25 @@ const DeanDashboard = () => {
           </table>
         </div>
       </div>
+
+      <ConfirmActionModal
+        isOpen={Boolean(resolveTargetId)}
+        eyebrow="Concern Resolution"
+        iconType="resolve"
+        title="Mark Concern as Resolved"
+        description={`Are you sure you want to mark concern #${resolveTargetId || ''} as resolved? The student will be notified that their concern has been resolved.`}
+        confirmLabel="Mark as Resolved"
+        variant="success"
+        loading={Boolean(actionLoading)}
+        error={resolveError}
+        onConfirm={executeResolve}
+        onCancel={() => {
+          if (!actionLoading) {
+            setResolveTargetId(null);
+            setResolveError('');
+          }
+        }}
+      />
     </div>
   );
 };

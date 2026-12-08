@@ -84,7 +84,9 @@ class RecurringIncidentController extends Controller
             $incident->load([
                 'concerns' => fn ($q) => $q->select([
                     'concern_id', 'recurring_incident_id', 'title', 'workflow_type',
-                    'category', 'status', 'priority', 'submitted_at', 'academic_unit_id', 'dept_id',
+                    'category', 'status', 'priority', 'ai_priority', 'effective_priority',
+                    'is_priority_overridden', 'is_sla_priority_escalated', 'is_critical_sla_escalated',
+                    'submitted_at', 'academic_unit_id', 'dept_id',
                 ])->orderByDesc('submitted_at'),
             ]);
 
@@ -246,8 +248,15 @@ class RecurringIncidentController extends Controller
             'department:id,name',
             'priorityOverriddenBy:id,name,role',
             'history' => fn ($q) => $q->orderByDesc('created_at'),
-            'concerns' => fn ($q) => $q->with('student:id,name,student_id_number,email')->orderByDesc('submitted_at'),
+            'concerns' => fn ($q) => $q->with('student:id,name,student_id_number')->orderByDesc('submitted_at'),
         ]);
+
+        $incident->concerns->each(function ($c) {
+            if ($c->is_anonymous && $c->student) {
+                $c->student->name = 'Anonymous';
+                $c->student->student_id_number = '********';
+            }
+        });
 
         return response()->json([
             'success' => true,
@@ -387,8 +396,15 @@ class RecurringIncidentController extends Controller
             'department:id,name',
             'priorityOverriddenBy:id,name,role',
             'history' => fn ($q) => $q->orderByDesc('created_at'),
-            'concerns' => fn ($q) => $q->with('student:id,name,student_id_number,email')->orderByDesc('submitted_at'),
+            'concerns' => fn ($q) => $q->with('student:id,name,student_id_number')->orderByDesc('submitted_at'),
         ]);
+
+        $incident->concerns->each(function ($c) {
+            if ($c->is_anonymous && $c->student) {
+                $c->student->name = 'Anonymous';
+                $c->student->student_id_number = '********';
+            }
+        });
 
         return response()->json([
             'success' => true,

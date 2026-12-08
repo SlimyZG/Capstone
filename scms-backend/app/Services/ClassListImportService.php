@@ -321,11 +321,20 @@ class ClassListImportService
             &$updatedCount,
             &$unchangedExistingCount
         ) {
+            $unitProgramsByCode = \App\Models\Program::where('academic_unit_id', $academicUnitId)
+                ->where('is_active', true)
+                ->get()
+                ->keyBy(fn ($p) => strtoupper(trim((string) $p->code)));
+
             // 1. Insert valid new class-list records (never creates User accounts)
             foreach ($preview['valid_new_records'] as $newRow) {
+                $courseCode = $newRow['course'] ? strtoupper(trim((string) $newRow['course'])) : null;
+                $matchedProgram = $courseCode ? $unitProgramsByCode->get($courseCode) : null;
+
                 ClassList::create([
                     'student_id_number' => $newRow['student_id_number'],
                     'academic_unit_id'  => $academicUnitId,
+                    'program_id'        => $matchedProgram?->id,
                     'last_name'         => $newRow['last_name'],
                     'first_name'        => $newRow['first_name'],
                     'middle_initial'    => $newRow['middle_initial'],
@@ -358,6 +367,11 @@ class ClassListImportService
                 }
                 if ($matchRow['course'] !== null && $matchRow['course'] !== $existing->course) {
                     $updates['course'] = $matchRow['course'];
+                }
+                $courseCode = $matchRow['course'] ? strtoupper(trim((string) $matchRow['course'])) : null;
+                $matchedProgram = $courseCode ? $unitProgramsByCode->get($courseCode) : null;
+                if ($matchedProgram && (int) $existing->program_id !== (int) $matchedProgram->id) {
+                    $updates['program_id'] = $matchedProgram->id;
                 }
                 if ($matchRow['year_level'] !== null && (int) $matchRow['year_level'] !== (int) $existing->year_level) {
                     $updates['year_level'] = (int) $matchRow['year_level'];

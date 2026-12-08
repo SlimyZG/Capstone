@@ -185,7 +185,13 @@ const ConcernCard = ({ concern, onAction, role, onViewMessages }) => {
       {concern.ai_status === 'complete' && (
         <div className="mb-4 p-3.5 rounded-lg border bg-blue-50/60 border-blue-100 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="xs" />
+            <PriorityBadge
+              priority={concern.effective_priority || concern.priority}
+              isOverridden={concern.is_priority_overridden}
+              isSlaEscalated={concern.is_sla_priority_escalated}
+              isCriticalSlaEscalated={concern.is_critical_sla_escalated}
+              size="xs"
+            />
             {concern.sentiment_label && (
               <SentimentBadge label={concern.sentiment_label} score={concern.sentiment_score} size="xs" />
             )}

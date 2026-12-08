@@ -7,6 +7,7 @@ import {
   User,
   Hash,
   Building2,
+  GraduationCap,
   Mail,
   Lock,
   ShieldCheck,
@@ -24,8 +25,10 @@ const RegisterPage = () => {
     password: '',
     password_confirmation: '',
     academic_unit_id: '',
+    program_id: '',
   });
   const [units, setUnits] = useState([]);
+  const [programs, setPrograms] = useState([]);
   const [loadingUnits, setLoadingUnits] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -40,16 +43,16 @@ const RegisterPage = () => {
 
   useEffect(() => {
     let active = true;
-    api
-      .get('/academic-units')
-      .then((res) => {
+    Promise.all([api.get('/academic-units'), api.get('/programs')])
+      .then(([unitRes, progRes]) => {
         if (active) {
-          setUnits(res.data?.academic_units || []);
+          setUnits(unitRes.data?.academic_units || []);
+          setPrograms(progRes.data?.programs || []);
         }
       })
       .catch(() => {
         if (active) {
-          setError('Unable to load Academic Units. Please refresh the page.');
+          setError('Unable to load Academic Units or Programs. Please refresh the page.');
         }
       })
       .finally(() => {
@@ -60,9 +63,20 @@ const RegisterPage = () => {
     };
   }, []);
 
+  const unitPrograms = programs.filter(
+    (p) => String(p.academic_unit_id) === String(formData.academic_unit_id)
+  );
+
   const handleChange = (field, value) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-    if (field === 'student_id_number' || field === 'academic_unit_id') {
+    setFormData((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'academic_unit_id') {
+        const matching = programs.filter((p) => String(p.academic_unit_id) === String(value));
+        next.program_id = matching.length === 1 ? String(matching[0].id) : '';
+      }
+      return next;
+    });
+    if (field === 'student_id_number' || field === 'academic_unit_id' || field === 'program_id') {
       setVerifiedRoster(null);
       setRosterError('');
     }
@@ -86,16 +100,21 @@ const RegisterPage = () => {
     setError('');
     setIsVerifyingRoster(true);
     try {
-      const res = await api.post('/register/verify-student-id', {
+      const verifyPayload = {
         student_id_number: trimmedStudentId,
         academic_unit_id: formData.academic_unit_id,
-      });
+      };
+      if (formData.program_id) {
+        verifyPayload.program_id = Number(formData.program_id);
+      }
+      const res = await api.post('/register/verify-student-id', verifyPayload);
       const roster = res.data?.roster || null;
       setVerifiedRoster(roster);
-      if (roster?.full_name) {
+      if (roster) {
         setFormData((prev) => ({
           ...prev,
-          name: prev.name.trim() ? prev.name : roster.full_name,
+          name: prev.name.trim() ? prev.name : (roster.full_name || prev.name),
+          program_id: roster.program_id ? String(roster.program_id) : prev.program_id,
         }));
       }
     } catch (err) {
@@ -142,12 +161,18 @@ const RegisterPage = () => {
 
     setIsSubmitting(true);
     try {
-      await api.post('/register', {
+      const registerPayload = {
         ...formData,
         name: formData.name.trim() || verifiedRoster?.full_name || '',
         student_id_number: trimmedStudentId,
         email: formData.email.trim(),
-      });
+      };
+      if (formData.program_id) {
+        registerPayload.program_id = Number(formData.program_id);
+      } else {
+        delete registerPayload.program_id;
+      }
+      await api.post('/register', registerPayload);
       setSuccess('Registration successful! Redirecting you to Sign In...');
       setTimeout(() => navigate('/login'), 1800);
     } catch (err) {
@@ -306,6 +331,41 @@ const RegisterPage = () => {
             )}
           </div>
         </div>
+
+        {/* Program Dropdown (populated from configured programs for the selected Academic Unit) */}
+        {formData.academic_unit_id && unitPrograms.length > 0 && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="register-program"
+              className="block text-xs font-bold text-slate-800 uppercase tracking-wider"
+            >
+              Program
+            </label>
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                <GraduationCap size={15} />
+              </span>
+              <select
+                id="register-program"
+                className="input-field pl-9 py-2.5"
+                value={formData.program_id}
+                onChange={(e) => handleChange('program_id', e.target.value)}
+              >
+                <option value="">Select Program</option>
+                {unitPrograms.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} — {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {fieldErrors.program_id && (
+              <p className="text-[11px] font-medium text-rose-600">
+                {fieldErrors.program_id[0]}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Optional Student ID Roster Verification Strip */}
         <div className="space-y-2">

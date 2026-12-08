@@ -374,9 +374,13 @@ class GeminiSentimentService
      * }|null
      *         Returns null when disabled, the API key is absent, the call fails, or the response is invalid.
      */
-    public function analyzeConcern(string $title, string $description, ?string $workflowType = null): ?array
-    {
-        $prompt = $this->buildPrompt($title, $description, $workflowType);
+    public function analyzeConcern(
+        string $title,
+        string $description,
+        ?string $workflowType = null,
+        array $scopedPriorityTerms = []
+    ): ?array {
+        $prompt = $this->buildPrompt($title, $description, $workflowType, $scopedPriorityTerms);
         $maxTokens = max(250, (int) config('services.gemini.max_output_tokens', 500));
 
         $payload = [
@@ -401,11 +405,17 @@ class GeminiSentimentService
     /**
      * Build the structured prompt sent to Gemini.
      *
-     * Compact instruction set (~55% fewer prompt tokens) while preserving all classification,
-     * priority, and third-person abstractive summarization rules.
+     * Compact instruction set while preserving all classification, safety-context,
+     * negation, priority terminology reference, and third-person abstractive summarization rules.
+     *
+     * @param  array<int, array<string, mixed>>  $scopedPriorityTerms
      */
-    private function buildPrompt(string $title, string $description, ?string $workflowType = null): string
-    {
+    private function buildPrompt(
+        string $title,
+        string $description,
+        ?string $workflowType = null,
+        array $scopedPriorityTerms = []
+    ): string {
         $maxLen = (int) config('classification.max_summary_length', 800);
         $workflowHint = match ($workflowType) {
             'non_academic' => 'NON-ACADEMIC workflow (operational offices). Use "Non-Academic Concerns" (or "IT and Technology"/"Other / Needs Review"), never "Academic Concerns".',
@@ -413,21 +423,43 @@ class GeminiSentimentService
             default => 'No workflow specified.',
         };
 
+        $priorityTermsBlock = '';
+        if (!empty($scopedPriorityTerms)) {
+            $lines = [];
+            foreach (array_slice($scopedPriorityTerms, 0, 20) as $t) {
+                $termText = trim((string) ($t['term'] ?? ''));
+                $recPriority = strtolower(trim((string) ($t['recommended_priority'] ?? 'medium')));
+                $cat = trim((string) ($t['issue_category'] ?? 'Any Category'));
+                $desc = trim((string) ($t['description'] ?? ''));
+                if ($termText !== '') {
+                    $entry = "- \"{$termText}\" (Category: {$cat}, Suggested Priority: {$recPriority})";
+                    if ($desc !== '') {
+                        $entry .= ": {$desc}";
+                    }
+                    $lines[] = $entry;
+                }
+            }
+            if (!empty($lines)) {
+                $joinedTerms = implode("\n", $lines);
+                $priorityTermsBlock = "\nInstitutional Priority Reference Terms (contextual guidance ONLY — never let a keyword match override sentence context, negation, or already-resolved status, and never assign \"critical\" from a keyword alone without corroborating severity/impact):\n{$joinedTerms}\n";
+            }
+        }
+
         return <<<PROMPT
 Analyze this university student concern and return a JSON object matching the response schema.
 
 Title: {$title}
 Description: {$description}
-Workflow context: {$workflowHint}
+Workflow context: {$workflowHint}{$priorityTermsBlock}
 
 Instructions:
-1. Sentiment: "sentiment_label" ("positive"|"neutral"|"negative") and "sentiment_score" (-1.0 to 1.0) measure emotional tone only; never equate urgency with negative sentiment or priority.
+1. Sentiment: "sentiment_label" ("positive"|"neutral"|"negative") and "sentiment_score" (-1.0 to 1.0) measure emotional tone ONLY; keep sentiment strictly separate from priority. Interpret colloquialisms and minor spelling variations (e.g., "electrical hurt", "got shocked") in full sentence context, respecting negations ("nobody was injured") and already-resolved reports.
 2. Classification:
    - "issue_category": "IT and Technology" | "Academic Concerns" | "Non-Academic Concerns" | "Other / Needs Review".
-   - "issue_subcategory": concise area (e.g. "Computer Hardware", "Network / Internet", "Classroom Issues", "Laboratory Issues", "Cashier / Payment", "Campus Facilities", "Student Affairs", "Peer Conflict / Harassment", "General Inquiries").
+   - "issue_subcategory": concise area (e.g. "Computer Hardware", "Network / Internet", "Classroom Issues", "Laboratory Issues", "Cashier / Payment", "Campus Facilities", "Maintenance", "Safety and Security", "Student Affairs", "Peer Conflict / Harassment", "General Inquiries").
    - Student-to-student conflict/harassment and Guidance Center counseling requests are Non-Academic Concerns ("Peer Conflict / Harassment" or "Student Affairs"), not "Personnel / Staff Grievance". "Instructor / Teaching Concerns" is only for academic teaching/grading issues.
-   - "classification_explanation": 1 concise sentence. "classification_confidence": 0.0 to 1.0.
-3. Priority: "priority_suggestion" ("critical"|"high"|"medium"|"low") by affected scope and safety/operational impact, not urgent/angry words. "priority_explanation": 1 concise sentence.
+   - "classification_explanation": 1 concise sentence. "classification_confidence": 0.0 to 1.0 (use lower confidence <= 0.60 when the concern is genuinely ambiguous or lacks context; never artificially inflate confidence).
+3. Priority: "priority_suggestion" ("critical"|"high"|"medium"|"low") by affected scope, severity, urgency, negation, and safety/operational impact — NOT angry tone or isolated keywords alone. Distinguish: active injury/electrical shock -> "critical"; unaddressed potential hazard without injury (e.g., damaged outlet) -> "high"; already repaired/resolved issue or negated incident with no active hazard -> "low" or "medium". "priority_explanation": 1 concise sentence.
 4. Abstractive Issue Summary ("summary"):
    - Write a genuine semantic condensation of the concern in professional, third-person language ("The student reports...", "They request..."), usually 2-3 complete sentences (1 if simple), preferring approximately 40-60% shorter than the original description when content allows, and <= {$maxLen} characters (no ellipses).
    - Identify the primary issue, preserve important dates, locations, amounts, course/equipment codes, reference numbers, student impact, and requested action.

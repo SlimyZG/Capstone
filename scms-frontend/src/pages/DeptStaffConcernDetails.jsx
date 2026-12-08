@@ -13,6 +13,7 @@ import SlaTrackingCard from '../components/SlaTrackingCard';
 import CadApprovalDocumentModal from '../components/CadApprovalDocumentModal';
 import CadDecisionUploadModal from '../components/CadDecisionUploadModal';
 import ConcernAttachments from '../components/ConcernAttachments';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 import {
   CoordinationActionBanners,
   InternalDepartmentChannelCard,
@@ -28,6 +29,8 @@ const DeptStaffConcernDetails = () => {
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState('');
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [confirmError, setConfirmError] = useState('');
   const [showCadDocModal, setShowCadDocModal] = useState(false);
   const [showCadDecisionModal, setShowCadDecisionModal] = useState(false);
   const [downloadingDoc, setDownloadingDoc] = useState(false);
@@ -84,18 +87,40 @@ const DeptStaffConcernDetails = () => {
   };
 
   const handleAction = async (action) => {
+    if (action === 'resolve') {
+      setConfirmError('');
+      setConfirmModal({
+        type: 'resolve',
+        eyebrow: 'Concern Resolution',
+        iconType: 'resolve',
+        title: 'Mark Concern as Resolved',
+        description: 'Are you sure you want to mark this concern as resolved? The student will be notified that their concern has been resolved.',
+        confirmLabel: 'Mark as Resolved',
+        variant: 'success',
+      });
+      return;
+    }
+
+    if (action === 'escalate') {
+      setConfirmError('');
+      setConfirmModal({
+        type: 'escalate',
+        eyebrow: isAcademic ? 'Dean Review Track' : 'Escalation Action',
+        iconType: 'escalate',
+        title: isAcademic ? 'Forward Concern to Dean' : 'Escalate Concern to Dean',
+        description: isAcademic
+          ? 'Forward this academic concern to the Dean for review? The Dean will be notified and granted review authority.'
+          : 'Escalate this concern to the Dean? This action will be recorded in the routing history.',
+        confirmLabel: isAcademic ? 'Forward to Dean' : 'Escalate to Dean',
+        variant: 'primary',
+      });
+      return;
+    }
+
     setActionLoading(action);
     try {
-      if (action === 'resolve') {
-        await api.post(`/dept-staff/concerns/${id}/resolve`);
-      } else if (action === 'in_progress') {
+      if (action === 'in_progress') {
         await api.post(`/dept-staff/concerns/${id}/status`, { status: 'in_progress' });
-      } else if (action === 'escalate') {
-        const confirmMsg = isAcademic 
-          ? 'Forward this academic concern to the Dean for review?' 
-          : 'Escalate this concern to the Dean?';
-        if (!window.confirm(confirmMsg)) { setActionLoading(''); return; }
-        await api.post(`/dept-staff/concerns/${id}/escalate`);
       }
       fetchData();
     } catch (err) {
@@ -105,15 +130,42 @@ const DeptStaffConcernDetails = () => {
     }
   };
 
-  const handleRecordPhysicalSubmission = async () => {
-    const notes = window.prompt('Enter physical submission notes for CAD receiving (optional):', 'Endorsed and submitted printed approval document to CAD.');
-    if (notes === null) return;
-    setActionLoading('cad_submit');
+  const handleRecordPhysicalSubmission = () => {
+    setConfirmError('');
+    setConfirmModal({
+      type: 'cad_submit',
+      eyebrow: 'CAD Physical Endorsement',
+      iconType: 'document',
+      title: 'Record Physical CAD Submission',
+      description: 'Confirm that the endorsed printed approval document has been physically submitted to CAD receiving.',
+      confirmLabel: 'Record Submission',
+      variant: 'primary',
+      showInput: true,
+      inputLabel: 'Physical submission notes for CAD receiving (optional)',
+      inputPlaceholder: 'Enter submission notes...',
+      defaultInputValue: 'Endorsed and submitted printed approval document to CAD.',
+    });
+  };
+
+  const executeConfirmedAction = async (inputValue) => {
+    if (!confirmModal) return;
+    const { type } = confirmModal;
+    setConfirmError('');
+    setActionLoading(type);
     try {
-      await api.post(`/dept-staff/concerns/${id}/cad/record-submission`, { submission_notes: notes });
+      if (type === 'resolve') {
+        await api.post(`/dept-staff/concerns/${id}/resolve`);
+      } else if (type === 'escalate') {
+        await api.post(`/dept-staff/concerns/${id}/escalate`);
+      } else if (type === 'cad_submit') {
+        await api.post(`/dept-staff/concerns/${id}/cad/record-submission`, {
+          submission_notes: inputValue ?? '',
+        });
+      }
+      setConfirmModal(null);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to record physical submission.');
+      setConfirmError(err.response?.data?.message || 'Action failed.');
     } finally {
       setActionLoading('');
     }
@@ -195,7 +247,6 @@ const DeptStaffConcernDetails = () => {
       {/* Header */}
       <div className="card p-6 bg-white">
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="sm" />
           <StatusBadge status={concern.status} size="sm" />
           <SlaStatusBadge sla={concern.sla} status={concern.status} size="sm" showRemaining={true} />
           {concern.issue_category && (
@@ -212,7 +263,18 @@ const DeptStaffConcernDetails = () => {
             ID: #REQ-{concern.concern_id.toString().padStart(4, '0')}
           </span>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+          <span data-testid="concern-header-priority" className="shrink-0">
+            <PriorityBadge
+              priority={concern.effective_priority || concern.priority}
+              isOverridden={concern.is_priority_overridden}
+              isSlaEscalated={concern.is_sla_priority_escalated}
+              isCriticalSlaEscalated={concern.is_critical_sla_escalated}
+              size="md"
+            />
+          </span>
+        </div>
         <p className="text-slate-500 text-xs sm:text-sm mt-2">
           Submitted by <span className="font-semibold text-slate-700">{studentName} (ID: {studentId})</span> • {formatDate(concern.submitted_at || concern.created_at)}
         </p>
@@ -619,11 +681,6 @@ const DeptStaffConcernDetails = () => {
                 <p className="font-semibold text-slate-800">{departmentName}</p>
               </div>
 
-              <div className="pt-3 border-t border-slate-100">
-                <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px] mb-1">Priority Level</p>
-                <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="xs" />
-              </div>
-
               {concern.ai_priority_explanation && (
                 <div className="pt-3 border-t border-slate-100">
                   <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px] mb-1">AI Priority Assessment</p>
@@ -666,6 +723,29 @@ const DeptStaffConcernDetails = () => {
         onDecisionRecorded={(updated) => {
           setConcern(updated);
           setShowCadDecisionModal(false);
+        }}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmModal)}
+        eyebrow={confirmModal?.eyebrow || ''}
+        iconType={confirmModal?.iconType || ''}
+        title={confirmModal?.title || ''}
+        description={confirmModal?.description || ''}
+        confirmLabel={confirmModal?.confirmLabel || 'Confirm'}
+        variant={confirmModal?.variant || 'primary'}
+        showInput={Boolean(confirmModal?.showInput)}
+        inputLabel={confirmModal?.inputLabel}
+        inputPlaceholder={confirmModal?.inputPlaceholder}
+        defaultInputValue={confirmModal?.defaultInputValue || ''}
+        loading={Boolean(actionLoading)}
+        error={confirmError}
+        onConfirm={executeConfirmedAction}
+        onCancel={() => {
+          if (!actionLoading) {
+            setConfirmModal(null);
+            setConfirmError('');
+          }
         }}
       />
     </div>

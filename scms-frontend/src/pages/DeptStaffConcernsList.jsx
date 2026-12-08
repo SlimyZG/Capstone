@@ -9,6 +9,7 @@ import SlaStatusBadge from '../components/SlaStatusBadge';
 import AiCategoryBadge from '../components/AiCategoryBadge';
 import EmptyState from '../components/EmptyState';
 import PaginationControls from '../components/PaginationControls';
+import OverdueConcernsSection from '../components/OverdueConcernsSection';
 
 const COORDINATION_BADGE_MAP = {
   primary: { label: 'Primary Owner', className: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -67,7 +68,7 @@ const DeptStaffConcernsList = () => {
 
       const matchPriority = priorityFilter === '' || priorityFilter === 'All'
         ? true
-        : (c.priority || '').toLowerCase() === priorityFilter.toLowerCase();
+        : (c.effective_priority || c.priority || '').toLowerCase() === priorityFilter.toLowerCase();
 
       let matchStatus = true;
       if (statusFilter === 'Active (New & In Progress)') matchStatus = ['pending', 'in_progress', 'approved', 'returned'].includes(c.status);
@@ -254,7 +255,18 @@ const DeptStaffConcernsList = () => {
                       )}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
-                      <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="xs" />
+                      <PriorityBadge
+                        priority={concern.effective_priority || concern.priority}
+                        isOverridden={concern.is_priority_overridden}
+                        isSlaEscalated={concern.is_sla_priority_escalated}
+                        isCriticalSlaEscalated={concern.is_critical_sla_escalated}
+                        size="xs"
+                      />
+                      {concern.is_sla_priority_escalated && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 capitalize">
+                          Original: {concern.ai_priority || concern.priority}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">
@@ -293,6 +305,15 @@ const DeptStaffConcernsList = () => {
           onPageChange={setCurrentPage}
         />
       </div>
+
+      {/* Overdue & Automatically Escalated Concerns Queue */}
+      <OverdueConcernsSection
+        endpoint="/dept-staff/overdue-concerns"
+        detailPrefix="/dept-staff/concerns"
+        title="Overdue & SLA-Escalated Concerns"
+        subtitle="Concerns assigned to your department that have exceeded their official SLA deadline. Primary ownership remains with your office unless a transfer is accepted."
+        showDepartment={false}
+      />
     </div>
   );
 };

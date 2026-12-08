@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Concern;
+use App\Models\ConcernPriorityEscalation;
 use App\Models\ConcernRouting;
 use App\Models\User;
 use App\Notifications\ConcernWorkflowNotification;
@@ -30,12 +31,20 @@ class ConcernSlaService
 {
     public const ACTION_FOLLOWUP = 'sla_followup_75';
     public const ACTION_DEADLINE = 'sla_deadline_reached';
+    public const ACTION_PRIORITY_ESCALATED = 'sla_priority_escalated';
     public const SYSTEM_ACTOR = 'System (Automatic SLA Monitor)';
 
     /** Internal audit actions that must never be shown to students. */
     public const INTERNAL_ACTIONS = [
         self::ACTION_FOLLOWUP,
         self::ACTION_DEADLINE,
+        self::ACTION_PRIORITY_ESCALATED,
+        'priority_overridden',
+        'cad_document_generated',
+        'cad_submitted_physically',
+        'cad_approved',
+        'cad_rejected',
+        'cad_returned',
         'transfer_requested',
         'transfer_declined',
         'transfer_cancelled',
@@ -117,22 +126,38 @@ class ConcernSlaService
         $followupThreshold = (float) config('sla.followup_threshold', 0.75);
         $approachingThreshold = (float) config('sla.approaching_threshold', 0.50);
 
+        $basePriority = $this->effectivePriority($concern);
+        $currentEffective = $concern->effective_priority ?: $basePriority;
+        $isCriticalSla = (bool) $concern->is_critical_sla_escalated;
+        $isSlaPriorityEscalated = (bool) $concern->is_sla_priority_escalated;
+
         $data = [
-            'enabled'              => $this->isEnabled(),
-            'priority_basis'       => $this->effectivePriority($concern),
-            'target_hours'         => $hours,
-            'started_at'           => $start?->toIso8601String(),
-            'deadline_at'          => null,
-            'followup_due_at'      => null,
-            'followup_threshold'   => $followupThreshold,
-            'elapsed_seconds'      => null,
-            'remaining_seconds'    => null,
-            'elapsed_ratio'        => null,
-            'followup_sent_at'     => null,
-            'deadline_reached_at'  => null,
-            'escalated_by_sla'     => false,
-            'resolved_within_target' => null,
-            'state'                => 'not_applicable',
+            'enabled'                    => $this->isEnabled(),
+            'priority_basis'             => $basePriority,
+            'original_priority'          => $concern->ai_priority ?: $basePriority,
+            'base_priority'              => $basePriority,
+            'effective_priority'         => $currentEffective,
+            'effective_priority_label'   => $isCriticalSla ? 'CRITICAL – SLA ESCALATED' : strtoupper($currentEffective),
+            'is_sla_priority_escalated'  => $isSlaPriorityEscalated,
+            'is_critical_sla_escalated'  => $isCriticalSla,
+            'priority_escalated_at'      => $concern->sla_priority_escalated_at?->toIso8601String(),
+            'priority_escalation_reason' => $concern->sla_priority_escalation_reason,
+            'priority_escalation_stage'  => $concern->sla_priority_escalation_stage,
+            'overdue_hours'              => 0.0,
+            'overdue_duration_label'     => null,
+            'target_hours'               => $hours,
+            'started_at'                 => $start?->toIso8601String(),
+            'deadline_at'                => null,
+            'followup_due_at'            => null,
+            'followup_threshold'         => $followupThreshold,
+            'elapsed_seconds'            => null,
+            'remaining_seconds'          => null,
+            'elapsed_ratio'              => null,
+            'followup_sent_at'           => null,
+            'deadline_reached_at'        => null,
+            'escalated_by_sla'           => false,
+            'resolved_within_target'     => null,
+            'state'                      => 'not_applicable',
         ];
 
         if ($start && $hours) {
@@ -143,6 +168,8 @@ class ConcernSlaService
                 $endPoint = Carbon::parse($concern->resolved_at);
             }
             $elapsed = $endPoint->getTimestamp() - $start->getTimestamp();
+            $remainingSeconds = $deadline->getTimestamp() - $endPoint->getTimestamp();
+            $overdueSeconds = $remainingSeconds < 0 ? abs($remainingSeconds) : 0;
 
             $followup = $this->eventSince($records, self::ACTION_FOLLOWUP, $start);
             $deadlineEvent = $this->eventSince($records, self::ACTION_DEADLINE, $start);
@@ -153,14 +180,16 @@ class ConcernSlaService
                 && Carbon::parse($r->created_at)->gte($start));
 
             $data = array_merge($data, [
-                'deadline_at'         => $deadline->toIso8601String(),
-                'followup_due_at'     => $start->copy()->addSeconds((int) round($targetSeconds * $followupThreshold))->toIso8601String(),
-                'elapsed_seconds'     => max(0, $elapsed),
-                'remaining_seconds'   => $deadline->getTimestamp() - $endPoint->getTimestamp(),
-                'elapsed_ratio'       => round(max(0, $elapsed) / $targetSeconds, 4),
-                'followup_sent_at'    => $followup ? Carbon::parse($followup->created_at)->toIso8601String() : null,
-                'deadline_reached_at' => $deadlineEvent ? Carbon::parse($deadlineEvent->created_at)->toIso8601String() : null,
-                'escalated_by_sla'    => (bool) $autoEscalation,
+                'deadline_at'            => $deadline->toIso8601String(),
+                'followup_due_at'        => $start->copy()->addSeconds((int) round($targetSeconds * $followupThreshold))->toIso8601String(),
+                'elapsed_seconds'        => max(0, $elapsed),
+                'remaining_seconds'      => $remainingSeconds,
+                'overdue_hours'          => $overdueSeconds > 0 ? round($overdueSeconds / 3600, 2) : 0.0,
+                'overdue_duration_label' => $overdueSeconds > 0 ? $this->humanDuration($overdueSeconds) : null,
+                'elapsed_ratio'          => round(max(0, $elapsed) / $targetSeconds, 4),
+                'followup_sent_at'       => $followup ? Carbon::parse($followup->created_at)->toIso8601String() : null,
+                'deadline_reached_at'    => $deadlineEvent ? Carbon::parse($deadlineEvent->created_at)->toIso8601String() : null,
+                'escalated_by_sla'       => (bool) $autoEscalation,
             ]);
 
             if ($concern->status === 'resolved' && $concern->resolved_at) {
@@ -199,13 +228,25 @@ class ConcernSlaService
     public function process(?CarbonInterface $now = null): array
     {
         $now = $now ? Carbon::instance($now) : Carbon::now();
-        $stats = ['enabled' => $this->isEnabled(), 'scanned' => 0, 'followups' => 0, 'escalations' => 0, 'overdue_notices' => 0];
+        $stats = [
+            'enabled'              => $this->isEnabled(),
+            'scanned'              => 0,
+            'followups'            => 0,
+            'escalations'          => 0,
+            'overdue_notices'      => 0,
+            'priority_escalations' => 0,
+        ];
 
         if (!$this->isEnabled()) {
             return $stats;
         }
 
-        Concern::whereIn('status', (array) config('sla.monitored_statuses', []))
+        $statusesToScan = array_values(array_unique(array_merge(
+            (array) config('sla.monitored_statuses', []),
+            (array) config('sla.priority_escalation.eligible_statuses', [])
+        )));
+
+        Concern::whereIn('status', $statusesToScan)
             ->whereNotNull('submitted_at')
             ->select('concern_id')
             ->chunkById(200, function ($concerns) use ($now, &$stats) {
@@ -213,7 +254,7 @@ class ConcernSlaService
                     $stats['scanned']++;
                     try {
                         foreach ($this->processConcern((int) $row->concern_id, $now) as $action) {
-                            $stats[$action]++;
+                            $stats[$action] = ($stats[$action] ?? 0) + 1;
                         }
                     } catch (\Throwable $e) {
                         Log::warning("SLA processing failed for concern #{$row->concern_id}: " . $e->getMessage());
@@ -227,7 +268,7 @@ class ConcernSlaService
     /**
      * Evaluate one concern under a row lock. Idempotent.
      *
-     * @return array<int, string> Actions performed ('followups'|'escalations'|'overdue_notices')
+     * @return array<int, string> Actions performed ('followups'|'escalations'|'overdue_notices'|'priority_escalations')
      */
     public function processConcern(int $concernId, CarbonInterface $now): array
     {
@@ -235,7 +276,10 @@ class ConcernSlaService
 
         return DB::transaction(function () use ($concernId, $now) {
             $concern = Concern::where('concern_id', $concernId)->lockForUpdate()->first();
-            if (!$concern || !in_array($concern->status, (array) config('sla.monitored_statuses', []), true)) {
+            $monitoredStatuses = (array) config('sla.monitored_statuses', []);
+            $priorityEligibleStatuses = (array) config('sla.priority_escalation.eligible_statuses', []);
+
+            if (!$concern || (!in_array($concern->status, $monitoredStatuses, true) && !in_array($concern->status, $priorityEligibleStatuses, true))) {
                 return [];
             }
 
@@ -253,24 +297,288 @@ class ConcernSlaService
             $followupThreshold = (float) config('sla.followup_threshold', 0.75);
 
             $performed = [];
+            $isMonitored = in_array($concern->status, $monitoredStatuses, true);
 
-            // 1. Deadline (100%) — takes precedence; a separate 75% reminder is
-            //    not sent for a concern that is already past its deadline.
+            // 1. Deadline (100%) — takes precedence over 75% follow-up.
             if ($ratio >= 1) {
-                if (!$this->eventSince($records, self::ACTION_DEADLINE, $start)) {
+                if ($isMonitored && !$this->eventSince($records, self::ACTION_DEADLINE, $start)) {
                     $performed[] = $this->handleDeadline($concern, $hours, $deadline, $elapsed, $now);
                 }
+
+                // 1b. Automatic Overdue Priority Escalation (starts ONLY AFTER the authoritative SLA deadline).
+                if (
+                    (bool) config('sla.priority_escalation.enabled', true)
+                    && in_array($concern->status, $priorityEligibleStatuses, true)
+                ) {
+                    $stagesEscalated = $this->evaluateOverduePriorityEscalation($concern, $start, $deadline, $now);
+                    for ($i = 0; $i < $stagesEscalated; $i++) {
+                        $performed[] = 'priority_escalations';
+                    }
+                }
+
                 return $performed;
             }
 
             // 2. Follow-up (75%) — reminder only, never an escalation.
-            if ($ratio >= $followupThreshold && !$this->eventSince($records, self::ACTION_FOLLOWUP, $start)) {
+            if ($isMonitored && $ratio >= $followupThreshold && !$this->eventSince($records, self::ACTION_FOLLOWUP, $start)) {
                 $this->sendFollowup($concern, $hours, $deadline, $ratio, $now);
                 $performed[] = 'followups';
             }
 
             return $performed;
         });
+    }
+
+    /**
+     * Evaluate whether an overdue concern has crossed one or more configured
+     * cumulative overdue priority escalation thresholds:
+     *   Low    + 48h overdue            -> Medium   (cumulative: 48h)
+     *   Medium + 24h additional overdue -> High     (cumulative: 72h from Low, 24h from Medium)
+     *   High   + 12h additional overdue -> Critical - SLA Escalated (cumulative: 84h / 36h / 12h)
+     *
+     * Preserves original AI priority, base priority, authorized manual overrides,
+     * ownership, workflow status, and CAD/PCO rules. Strictly idempotent per
+     * (concern_id, clock_cycle_started_at, escalation_stage).
+     *
+     * @return int Number of escalation stages recorded during this evaluation.
+     */
+    private function evaluateOverduePriorityEscalation(
+        Concern $concern,
+        Carbon $clockStart,
+        Carbon $deadline,
+        Carbon $now
+    ): int {
+        $overdueSeconds = $now->getTimestamp() - $deadline->getTimestamp();
+        if ($overdueSeconds <= 0) {
+            return 0;
+        }
+
+        // Preserve authorized manual priority overrides; never silently overwrite them.
+        if ((bool) $concern->is_priority_overridden) {
+            return 0;
+        }
+
+        $basePriority = $this->effectivePriority($concern);
+        // Genuinely Critical concerns remain Critical and are never overwritten as SLA-escalated.
+        if ($basePriority === 'critical') {
+            return 0;
+        }
+
+        $thresholds = (array) config('sla.priority_escalation.thresholds_hours', []);
+        $transitions = (array) config('sla.priority_escalation.transitions', []);
+        $stagesMap = (array) config('sla.priority_escalation.stages', []);
+
+        // Build the ordered cumulative stage chain starting from the concern's base priority.
+        $stageChain = [];
+        $cursor = $basePriority;
+        $visited = [];
+        while ($cursor !== 'critical' && !isset($visited[$cursor])) {
+            $visited[$cursor] = true;
+            $stepHours = $thresholds[$cursor] ?? null;
+            $nextPriority = $transitions[$cursor] ?? null;
+            $stageKey = $stagesMap[$cursor] ?? null;
+            if ($stepHours === null || !$nextPriority || !$stageKey) {
+                break;
+            }
+            $stageChain[] = [
+                'from'             => $cursor,
+                'to'               => $nextPriority,
+                'stage'            => $stageKey,
+                'additional_hours' => (float) $stepHours,
+            ];
+            $cursor = $nextPriority;
+        }
+
+        if (empty($stageChain)) {
+            return 0;
+        }
+
+        // Load already-recorded stages for this clock cycle (within the row-locked transaction).
+        $existingByStage = ConcernPriorityEscalation::where('concern_id', $concern->concern_id)
+            ->where('clock_cycle_started_at', $clockStart)
+            ->get()
+            ->keyBy('escalation_stage');
+
+        $overdueHours = round($overdueSeconds / 3600, 2);
+        $startingEffectiveBeforeRun = $concern->effective_priority ?: $basePriority;
+        $previousEffective = $basePriority;
+        $previousAnchor = $deadline->copy();
+        $cumulativeHours = 0.0;
+        $recordedStages = [];
+
+        foreach ($stageChain as $step) {
+            $stepHours = $step['additional_hours'];
+            $stepSeconds = (int) round($stepHours * 3600);
+            $cumulativeHours += $stepHours;
+            $stage = $step['stage'];
+            $targetEffective = $step['to'];
+
+            if ($existingByStage->has($stage)) {
+                $existingLog = $existingByStage->get($stage);
+                $previousEffective = $targetEffective;
+                if ($existingLog && $existingLog->escalated_at) {
+                    $previousAnchor = Carbon::parse($existingLog->escalated_at);
+                }
+                continue;
+            }
+
+            // Each stage is due once its additional threshold has elapsed from the
+            // prior stage's timestamp OR when the cumulative overdue time from the
+            // official SLA deadline qualifies (supporting catch-up in one scheduler run).
+            $cumulativeDueAt = $deadline->copy()->addSeconds((int) round($cumulativeHours * 3600));
+            $fromPreviousDueAt = $previousAnchor->copy()->addSeconds($stepSeconds);
+            $stageDueAt = $fromPreviousDueAt->lt($cumulativeDueAt) ? $fromPreviousDueAt : $cumulativeDueAt;
+
+            if ($now->lt($stageDueAt)) {
+                break;
+            }
+
+            $isCriticalSla = ($targetEffective === 'critical');
+            $displayLabel = $isCriticalSla ? 'CRITICAL – SLA ESCALATED' : ucfirst($targetEffective);
+            $reason = sprintf(
+                'SLA deadline exceeded by %s hours (stage %s: +%sh overdue; cumulative threshold: %sh for %s base priority).',
+                $this->formatHours($overdueHours),
+                $stage,
+                $this->formatHours($stepHours),
+                $this->formatHours($cumulativeHours),
+                ucfirst($basePriority)
+            );
+
+            ConcernPriorityEscalation::create([
+                'concern_id'                  => $concern->concern_id,
+                'clock_cycle_started_at'      => $clockStart,
+                'escalation_stage'            => $stage,
+                'original_priority'           => $concern->ai_priority ?: $basePriority,
+                'previous_effective_priority' => $previousEffective,
+                'new_effective_priority'      => $targetEffective,
+                'is_critical_sla_escalated'   => $isCriticalSla,
+                'is_automatic'                => true,
+                'overdue_hours'               => $overdueHours,
+                'sla_deadline_at'             => $deadline,
+                'reason'                      => $reason,
+                'escalated_at'                => $now,
+                'created_at'                  => $now,
+            ]);
+
+            // Update ONLY effective priority and SLA escalation metadata.
+            // Never overwrite priority (base/manual override), ai_priority, dept_id, academic_unit_id, or status!
+            $concern->update([
+                'effective_priority'             => $targetEffective,
+                'is_sla_priority_escalated'      => true,
+                'is_critical_sla_escalated'      => $isCriticalSla,
+                'sla_priority_escalated_at'      => $now,
+                'sla_priority_escalation_reason' => $reason,
+                'sla_priority_overdue_hours'     => $overdueHours,
+                'sla_priority_escalation_stage'  => $stage,
+            ]);
+
+            ConcernRouting::create([
+                'concern_id'        => $concern->concern_id,
+                'action'            => self::ACTION_PRIORITY_ESCALATED,
+                'performed_by'      => null,
+                'performed_by_name' => self::SYSTEM_ACTOR,
+                'notes'             => sprintf(
+                    'Automatic SLA priority escalation: effective handling priority raised from %s to %s (%s). Original priority (%s) preserved; ownership unchanged.',
+                    strtoupper($previousEffective),
+                    strtoupper($displayLabel),
+                    $reason,
+                    strtoupper($concern->ai_priority ?: $basePriority)
+                ),
+            ]);
+
+            $recordedStages[] = [
+                'stage'                     => $stage,
+                'previous_effective'        => $previousEffective,
+                'target_effective'          => $targetEffective,
+                'is_critical_sla_escalated' => $isCriticalSla,
+                'display_label'             => $displayLabel,
+                'reason'                    => $reason,
+            ];
+
+            $previousEffective = $targetEffective;
+            $previousAnchor = $now->copy();
+        }
+
+        if (empty($recordedStages)) {
+            return 0;
+        }
+
+        // Send notifications once for the highest stage reached during this run.
+        $finalStage = end($recordedStages);
+        $targetEffective = $finalStage['target_effective'];
+        $isCriticalSla = $finalStage['is_critical_sla_escalated'];
+        $displayLabel = $finalStage['display_label'];
+        $stage = $finalStage['stage'];
+        $reason = $finalStage['reason'];
+        $reachedCriticalThisRun = !empty(array_filter($recordedStages, fn ($s) => $s['is_critical_sla_escalated']));
+
+        $deadlineText = $deadline->format('M j, Y g:i A');
+        $overdueLabel = $this->humanDuration($overdueSeconds);
+        $meta = [
+            'original_priority'         => $concern->ai_priority ?: $basePriority,
+            'previous_priority'         => $startingEffectiveBeforeRun,
+            'effective_priority'        => $targetEffective,
+            'is_critical_sla_escalated' => $isCriticalSla,
+            'overdue_hours'             => $overdueHours,
+            'deadline_at'               => $deadline->toIso8601String(),
+            'escalation_stage'          => $stage,
+            'stages_escalated'          => array_column($recordedStages, 'stage'),
+            'reason'                    => $reason,
+        ];
+
+        // 1. Notify assigned Department Staff
+        foreach ($this->assignedStaff($concern) as $member) {
+            $this->safeNotify($member, new ConcernWorkflowNotification(
+                (int) $concern->concern_id,
+                "Priority Escalated ({$displayLabel}): Concern #{$concern->concern_id}",
+                "Concern '{$concern->title}' exceeded its SLA deadline ({$deadlineText}) by {$overdueLabel}. Effective handling priority increased from " . ucfirst($startingEffectiveBeforeRun) . " to {$displayLabel}.",
+                'sla_priority_escalated',
+                $concern->workflow_type ?? 'non_academic',
+                "/dept-staff/concerns/{$concern->concern_id}",
+                $meta
+            ));
+        }
+
+        // 2. Notify Dean when an academic concern within their authorized unit reaches an escalation threshold
+        $isAcademic = ($concern->workflow_type === 'academic' || $concern->category === 'academic_units');
+        if ($isAcademic && $concern->academic_unit_id) {
+            $deans = User::where('role', 'dean')
+                ->where('academic_unit_id', $concern->academic_unit_id)
+                ->get();
+            foreach ($deans as $dean) {
+                $this->safeNotify($dean, new ConcernWorkflowNotification(
+                    (int) $concern->concern_id,
+                    "Academic SLA Priority Escalation ({$displayLabel}): Concern #{$concern->concern_id}",
+                    "Academic concern '{$concern->title}' in your unit is {$overdueLabel} past its SLA deadline ({$deadlineText}). Effective priority is now {$displayLabel}.",
+                    'sla_priority_escalated',
+                    'academic',
+                    "/dean/concerns/{$concern->concern_id}",
+                    $meta
+                ));
+            }
+        }
+
+        // 3. Notify SAO when an overdue concern reaches CRITICAL - SLA ESCALATED
+        if ($reachedCriticalThisRun) {
+            $saoUsers = User::where('role', 'sao')->get();
+            foreach ($saoUsers as $sao) {
+                $saoActionUrl = ($concern->dept_id && $sao->dept_id && (int) $concern->dept_id === (int) $sao->dept_id)
+                    ? "/sao/concerns/{$concern->concern_id}"
+                    : '/sao/oversight';
+
+                $this->safeNotify($sao, new ConcernWorkflowNotification(
+                    (int) $concern->concern_id,
+                    "CRITICAL – SLA ESCALATED: Overdue Concern #{$concern->concern_id}",
+                    "An overdue concern exceeded its SLA escalation thresholds ({$deadlineText}, overdue by {$overdueLabel}) and has been flagged as CRITICAL – SLA ESCALATED for urgent institutional review.",
+                    'sla_critical_priority_escalated',
+                    $concern->workflow_type ?? 'non_academic',
+                    $saoActionUrl,
+                    $meta
+                ));
+            }
+        }
+
+        return count($recordedStages);
     }
 
     private function sendFollowup(Concern $concern, float $hours, Carbon $deadline, float $ratio, Carbon $now): void

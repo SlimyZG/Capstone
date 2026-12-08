@@ -245,6 +245,46 @@ const SlaTrackingCard = ({ concern }) => {
                 {getEscalationText()}
               </span>
             </div>
+
+            {/* Automatic SLA Priority Escalation Details (Original vs. Effective Priority) */}
+            {(sla.is_sla_priority_escalated || (typeof sla.overdue_hours === 'number' && sla.overdue_hours > 0)) && (
+              <div className={`mt-2.5 p-3 rounded-xl border text-[11px] space-y-1.5 ${
+                sla.is_critical_sla_escalated
+                  ? 'bg-rose-50 border-rose-300 text-rose-950'
+                  : sla.is_sla_priority_escalated
+                  ? 'bg-orange-50 border-orange-200 text-orange-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-800'
+              }`}>
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span>
+                    {sla.is_critical_sla_escalated
+                      ? 'CRITICAL – SLA ESCALATED'
+                      : sla.is_sla_priority_escalated
+                      ? 'Automatic SLA Priority Escalation'
+                      : 'Overdue SLA Monitoring'}
+                  </span>
+                  {sla.overdue_duration_label && (
+                    <span className="text-rose-700">{sla.overdue_duration_label} Overdue</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <div>
+                    <span className="text-slate-500">Original Priority: </span>
+                    <span className="font-bold capitalize">{sla.original_priority || concern?.ai_priority || concern?.priority || 'Medium'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Effective Priority: </span>
+                    <span className="font-bold">{sla.effective_priority_label || (sla.effective_priority || concern?.priority || 'Medium').toUpperCase()}</span>
+                  </div>
+                </div>
+                {sla.priority_escalation_reason && (
+                  <p className="text-[11px] leading-snug">
+                    <span className="font-semibold">Escalation Reason: </span>
+                    {sla.priority_escalation_reason}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -132,9 +132,13 @@ class AnalyticsController extends Controller
             if ($saoDeptId) {
                 $flaggedIndividualQuery->where(function ($q) use ($saoDeptId) {
                     $q->where('dept_id', $saoDeptId)
-                      ->orWhereHas('routingHistory', function ($rh) {
-                          $rh->where('notes', 'like', '%SAO%')
-                             ->orWhere('notes', 'like', '%Student Affairs%');
+                      ->orWhereHas('collaborations', function ($col) use ($saoDeptId) {
+                          $col->where('collaborator_dept_id', $saoDeptId)
+                              ->whereIn('status', ['accepted', 'completed']);
+                      })
+                      ->orWhereHas('pcoApprovalRequests', function ($pco) use ($saoDeptId) {
+                          $pco->where('approving_dept_id', $saoDeptId)
+                              ->whereIn('status', ['pending', 'clarification_requested', 'approved', 'rejected', 'superseded']);
                       });
                 });
             } else {
@@ -332,14 +336,22 @@ class AnalyticsController extends Controller
             });
         }
 
-        // Gather basic stats for the narrative prompt
+        // Gather basic stats for the narrative prompt (distinguishing effective handling priority vs original AI/base priority)
         $stats = [
             'total_concerns_last_30_days' => (clone $query)->where('submitted_at', '>=', now()->subDays(30))->count(),
             'total_resolved'              => (clone $query)->where('status', 'resolved')->where('submitted_at', '>=', now()->subDays(30))->count(),
             'priority_breakdown'          => (clone $query)->where('submitted_at', '>=', now()->subDays(30))
-                ->select('priority', DB::raw('count(*) as count'))
-                ->groupBy('priority')
-                ->pluck('count', 'priority'),
+                ->select(DB::raw('COALESCE(effective_priority, priority) as eff_priority'), DB::raw('count(*) as count'))
+                ->groupBy('eff_priority')
+                ->pluck('count', 'eff_priority'),
+            'effective_priority_breakdown' => (clone $query)->where('submitted_at', '>=', now()->subDays(30))
+                ->select(DB::raw('COALESCE(effective_priority, priority) as eff_priority'), DB::raw('count(*) as count'))
+                ->groupBy('eff_priority')
+                ->pluck('count', 'eff_priority'),
+            'original_priority_breakdown' => (clone $query)->where('submitted_at', '>=', now()->subDays(30))
+                ->select(DB::raw('COALESCE(ai_priority, priority) as orig_priority'), DB::raw('count(*) as count'))
+                ->groupBy('orig_priority')
+                ->pluck('count', 'orig_priority'),
             'sentiment_breakdown'         => (clone $query)->where('submitted_at', '>=', now()->subDays(30))
                 ->select('sentiment_label', DB::raw('count(*) as count'))
                 ->groupBy('sentiment_label')
@@ -1002,7 +1014,7 @@ class AnalyticsController extends Controller
             $base->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $base->where('priority', $validated['priority']);
+            $base->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['workflow_type'])) {
             $base->where('workflow_type', $validated['workflow_type']);
@@ -1029,15 +1041,15 @@ class AnalyticsController extends Controller
         $unresolvedCount = (clone $base)->whereIn('status', $unresolvedStatuses)->count();
         $resolvedCount   = (clone $base)->where('status', 'resolved')->count();
         $escalatedCount  = (clone $base)->where('status', 'escalated')->count();
-        $criticalCount   = (clone $base)->where('priority', 'critical')->count();
-        $highCount       = (clone $base)->where('priority', 'high')->count();
+        $criticalCount   = (clone $base)->whereRaw("COALESCE(effective_priority, priority) = 'critical'")->count();
+        $highCount       = (clone $base)->whereRaw("COALESCE(effective_priority, priority) = 'high'")->count();
 
         $criticalUnresolvedCount = (clone $base)
-            ->where('priority', 'critical')
+            ->whereRaw("COALESCE(effective_priority, priority) = 'critical'")
             ->whereIn('status', $unresolvedStatuses)
             ->count();
         $highUnresolvedCount = (clone $base)
-            ->where('priority', 'high')
+            ->whereRaw("COALESCE(effective_priority, priority) = 'high'")
             ->whereIn('status', $unresolvedStatuses)
             ->count();
 
@@ -1071,11 +1083,12 @@ class AnalyticsController extends Controller
                 $approachingCount++;
             }
 
+            $effPriority = $openConcern->resolvedEffectivePriority();
             $reasons = [];
-            if ($openConcern->priority === 'critical') {
-                $reasons[] = 'Critical Priority';
-            } elseif ($openConcern->priority === 'high') {
-                $reasons[] = 'High Priority';
+            if ($effPriority === 'critical') {
+                $reasons[] = $openConcern->is_critical_sla_escalated ? 'Critical – SLA Escalated' : 'Critical Priority';
+            } elseif ($effPriority === 'high') {
+                $reasons[] = $openConcern->is_sla_priority_escalated ? 'High Priority (SLA Escalated)' : 'High Priority';
             }
             if ($state === 'overdue') {
                 $reasons[] = 'Overdue Target';
@@ -1088,20 +1101,25 @@ class AnalyticsController extends Controller
 
             if (!empty($reasons)) {
                 $attentionItems[] = [
-                    'concern_id'    => $openConcern->concern_id,
-                    'title'         => $openConcern->title,
-                    'status'        => $openConcern->status,
-                    'priority'      => $openConcern->priority,
-                    'workflow_type' => $openConcern->workflow_type,
-                    'category'      => $openConcern->issue_category ?: ($openConcern->category ?: 'General'),
-                    'unit_name'     => $openConcern->academicUnit->name ?? $openConcern->department->name ?? 'Academic Unit',
-                    'student_name'  => $openConcern->is_anonymous ? 'Anonymous' : ($openConcern->student->name ?? '—'),
-                    'submitted_at'  => $openConcern->submitted_at,
-                    'sla_state'     => $state,
-                    'target_hours'  => $slaDesc['target_hours'] ?? null,
-                    'elapsed_hours' => isset($slaDesc['elapsed_seconds']) ? round($slaDesc['elapsed_seconds'] / 3600, 1) : null,
-                    'reasons'       => $reasons,
-                    'urgency_rank'  => ($openConcern->priority === 'critical' ? 100 : ($openConcern->priority === 'high' ? 50 : 10))
+                    'concern_id'                => $openConcern->concern_id,
+                    'title'                     => $openConcern->title,
+                    'status'                    => $openConcern->status,
+                    'priority'                  => $openConcern->priority,
+                    'ai_priority'               => $openConcern->ai_priority,
+                    'effective_priority'        => $effPriority,
+                    'is_priority_overridden'    => (bool) $openConcern->is_priority_overridden,
+                    'is_sla_priority_escalated' => (bool) $openConcern->is_sla_priority_escalated,
+                    'is_critical_sla_escalated' => (bool) $openConcern->is_critical_sla_escalated,
+                    'workflow_type'             => $openConcern->workflow_type,
+                    'category'                  => $openConcern->issue_category ?: ($openConcern->category ?: 'General'),
+                    'unit_name'                 => $openConcern->academicUnit->name ?? $openConcern->department->name ?? 'Academic Unit',
+                    'student_name'              => $openConcern->is_anonymous ? 'Anonymous' : ($openConcern->student->name ?? '—'),
+                    'submitted_at'              => $openConcern->submitted_at,
+                    'sla_state'                 => $state,
+                    'target_hours'              => $slaDesc['target_hours'] ?? null,
+                    'elapsed_hours'             => isset($slaDesc['elapsed_seconds']) ? round($slaDesc['elapsed_seconds'] / 3600, 1) : null,
+                    'reasons'                   => $reasons,
+                    'urgency_rank'              => ($effPriority === 'critical' ? 100 : ($effPriority === 'high' ? 50 : 10))
                         + ($state === 'overdue' ? 80 : ($state === 'followup_sent' ? 30 : 0))
                         + ($openConcern->status === 'escalated' ? 20 : 0),
                 ];
@@ -1132,7 +1150,7 @@ class AnalyticsController extends Controller
             $prevQuery->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $prevQuery->where('priority', $validated['priority']);
+            $prevQuery->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['workflow_type'])) {
             $prevQuery->where('workflow_type', $validated['workflow_type']);
@@ -1173,11 +1191,16 @@ class AnalyticsController extends Controller
             ->groupBy('status')
             ->pluck('count', 'status');
 
-        // By priority breakdown
+        // By priority breakdown (effective handling priority + preserved original priority)
         $byPriority = (clone $base)
-            ->select('priority', DB::raw('count(*) as count'))
-            ->groupBy('priority')
-            ->pluck('count', 'priority');
+            ->select(DB::raw('COALESCE(effective_priority, priority) as eff_priority'), DB::raw('count(*) as count'))
+            ->groupBy('eff_priority')
+            ->pluck('count', 'eff_priority');
+
+        $byOriginalPriority = (clone $base)
+            ->select(DB::raw('COALESCE(ai_priority, priority) as orig_priority'), DB::raw('count(*) as count'))
+            ->groupBy('orig_priority')
+            ->pluck('count', 'orig_priority');
 
         // By workflow type (academic vs non-academic)
         $byWorkflow = (clone $base)
@@ -1402,6 +1425,7 @@ class AnalyticsController extends Controller
             ],
             'by_status'            => $byStatus,
             'by_priority'          => $byPriority,
+            'by_original_priority' => $byOriginalPriority,
             'by_workflow'          => $byWorkflow,
             'by_category'          => $byCategoryRows,
             'available_categories' => $availableCategories,
@@ -1494,7 +1518,7 @@ class AnalyticsController extends Controller
             $base->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $base->where('priority', $validated['priority']);
+            $base->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['workflow_type'])) {
             $base->where('workflow_type', $validated['workflow_type']);

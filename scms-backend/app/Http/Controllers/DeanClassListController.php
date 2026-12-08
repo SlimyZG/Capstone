@@ -18,11 +18,17 @@ class DeanClassListController extends Controller
     {
         $user = $request->user();
 
-        $classList = ClassList::where('academic_unit_id', $user->academic_unit_id)
+        $classList = ClassList::with('program:id,code,name,academic_unit_id')
+            ->where('academic_unit_id', $user->academic_unit_id)
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->orderBy('student_id_number')
             ->get();
+
+        $programs = \App\Models\Program::where('academic_unit_id', $user->academic_unit_id)
+            ->where('is_active', true)
+            ->orderBy('code')
+            ->get(['id', 'academic_unit_id', 'code', 'name', 'is_active']);
 
         $studentIds = $classList->pluck('student_id_number');
         $registeredUsers = User::whereIn('student_id_number', $studentIds)
@@ -41,13 +47,16 @@ class DeanClassListController extends Controller
             return [
                 'id'                => $item->id,
                 'student_id_number' => $item->student_id_number,
+                'program_id'        => $item->program_id,
+                'program_code'      => $item->program?->code ?? $item->course,
+                'program_name'      => $item->program?->name,
                 'last_name'         => $item->last_name,
                 'first_name'        => $item->first_name,
                 'middle_initial'    => $item->middle_initial,
                 'full_name'         => $rosterFullName ?: ($regUser?->name),
                 'formal_name'       => $rosterFormalName,
                 'name'              => $displayName,
-                'course'            => $item->course,
+                'course'            => $item->program?->code ?? $item->course,
                 'year_level'        => $item->year_level,
                 'academic_term'     => $item->academic_term,
                 'email'             => $regUser ? $regUser->email : '—',
@@ -59,16 +68,18 @@ class DeanClassListController extends Controller
 
         return response()->json([
             'class_list' => $mappedList,
+            'programs'   => $programs,
         ]);
     }
 
     /**
-     * Add a single student to the class list (with optional roster metadata).
+     * Add a single student to the class list (with optional normalized program and roster metadata).
      */
     public function store(Request $request)
     {
         $validated = $request->validate([
             'student_id_number' => 'required|string|size:8|regex:/^\d{8}$/|unique:class_lists,student_id_number',
+            'program_id'        => 'nullable|integer|exists:programs,id',
             'last_name'         => 'nullable|string|max:120',
             'first_name'        => 'nullable|string|max:120',
             'middle_initial'    => 'nullable|string|max:20',
@@ -78,14 +89,41 @@ class DeanClassListController extends Controller
         ]);
 
         $user = $request->user();
+        $resolvedProgram = null;
+
+        if (!empty($validated['program_id'])) {
+            $resolvedProgram = \App\Models\Program::where('id', (int) $validated['program_id'])
+                ->where('is_active', true)
+                ->first();
+
+            if (!$resolvedProgram || (int) $resolvedProgram->academic_unit_id !== (int) $user->academic_unit_id) {
+                return response()->json([
+                    'message' => 'The selected program does not belong to your Academic Unit.',
+                    'errors'  => [
+                        'program_id' => ['The selected program does not belong to your Academic Unit.'],
+                    ],
+                ], 422);
+            }
+        } elseif (!empty($validated['course'])) {
+            $courseUpper = strtoupper(trim($validated['course']));
+            $resolvedProgram = \App\Models\Program::where('academic_unit_id', $user->academic_unit_id)
+                ->whereRaw('UPPER(code) = ?', [$courseUpper])
+                ->where('is_active', true)
+                ->first();
+        }
+
+        $courseCode = $resolvedProgram
+            ? $resolvedProgram->code
+            : (isset($validated['course']) ? strtoupper(trim($validated['course'])) : null);
 
         $classList = ClassList::create([
             'student_id_number' => $validated['student_id_number'],
             'academic_unit_id'  => $user->academic_unit_id,
+            'program_id'        => $resolvedProgram?->id,
             'last_name'         => isset($validated['last_name']) ? trim($validated['last_name']) : null,
             'first_name'        => isset($validated['first_name']) ? trim($validated['first_name']) : null,
             'middle_initial'    => isset($validated['middle_initial']) ? trim($validated['middle_initial'], " .") : null,
-            'course'            => isset($validated['course']) ? strtoupper(trim($validated['course'])) : null,
+            'course'            => $courseCode,
             'year_level'        => $validated['year_level'] ?? null,
             'academic_term'     => isset($validated['academic_term']) ? trim($validated['academic_term']) : null,
         ]);
@@ -99,6 +137,9 @@ class DeanClassListController extends Controller
             'data'    => [
                 'id'                => $classList->id,
                 'student_id_number' => $classList->student_id_number,
+                'program_id'        => $classList->program_id,
+                'program_code'      => $resolvedProgram?->code ?? $classList->course,
+                'program_name'      => $resolvedProgram?->name,
                 'last_name'         => $classList->last_name,
                 'first_name'        => $classList->first_name,
                 'middle_initial'    => $classList->middle_initial,

@@ -318,7 +318,8 @@ class SaoOversightController extends Controller
                 'median_resolution_hours' => $resolutionAnalytics['summary']['median_resolution_hours'] ?? null,
                 'median_resolution_days'  => $resolutionAnalytics['summary']['median_resolution_days'] ?? null,
             ],
-            'sla_monitoring' => $this->buildSlaMonitoring(clone $query),
+            'sla_monitoring'                 => $this->buildSlaMonitoring(clone $query),
+            'overdue_oversight'              => $this->buildOverdueOversight(clone $query),
             'resolution_analytics'           => $resolutionAnalytics,
             'critical_breakdown'             => $criticalBreakdown,
             'academic_units'                 => $unitStats,
@@ -412,6 +413,128 @@ class SaoOversightController extends Controller
     }
 
     /**
+     * Build institution-wide aggregate-only overdue and priority escalation oversight
+     * for SAO under Option A (strictly aggregate counts — zero student names, descriptions,
+     * attachments, or unauthorized individual concern details).
+     *
+     * @return array<string, mixed>
+     */
+    private function buildOverdueOversight($query): array
+    {
+        $sla = app(\App\Services\ConcernSlaService::class);
+        $allConcerns = (clone $query)
+            ->with(['academicUnit:id,name', 'department:id,name', 'routingHistory'])
+            ->get();
+
+        $originalDist = ['low' => 0, 'medium' => 0, 'high' => 0, 'critical' => 0];
+        $effectiveDist = ['low' => 0, 'medium' => 0, 'high' => 0, 'critical' => 0, 'critical_sla_escalated' => 0];
+        $unitAgg = [];
+        $deptAgg = [];
+        $stageSummary = [
+            'low_to_medium'        => 0,
+            'medium_to_high'       => 0,
+            'high_to_critical_sla' => 0,
+        ];
+
+        $totalOverdue = 0;
+        $autoEscalatedCount = 0;
+        $criticalSlaEscalatedCount = 0;
+
+        foreach ($allConcerns as $concern) {
+            $orig = strtolower((string) ($concern->ai_priority ?: $concern->priority ?: 'medium'));
+            if (isset($originalDist[$orig])) {
+                $originalDist[$orig]++;
+            }
+
+            $eff = strtolower((string) ($concern->effective_priority ?: $concern->priority ?: 'medium'));
+            if ($concern->is_critical_sla_escalated) {
+                $effectiveDist['critical_sla_escalated']++;
+            } elseif (isset($effectiveDist[$eff])) {
+                $effectiveDist[$eff]++;
+            }
+
+            if ($concern->is_sla_priority_escalated) {
+                $autoEscalatedCount++;
+                $stage = (string) ($concern->sla_priority_escalation_stage ?? '');
+                if (isset($stageSummary[$stage])) {
+                    $stageSummary[$stage]++;
+                }
+            }
+            if ($concern->is_critical_sla_escalated) {
+                $criticalSlaEscalatedCount++;
+            }
+
+            if (in_array($concern->status, ['resolved', 'closed', 'rejected', 'withdrawn'], true)) {
+                continue;
+            }
+
+            $slaInfo = $sla->describe($concern);
+            if (($slaInfo['overdue_hours'] ?? 0) <= 0) {
+                continue;
+            }
+
+            $totalOverdue++;
+
+            if ($concern->academic_unit_id) {
+                $uid = (int) $concern->academic_unit_id;
+                if (!isset($unitAgg[$uid])) {
+                    $unitAgg[$uid] = [
+                        'id'                 => $uid,
+                        'name'               => $concern->academicUnit?->name ?? 'Unknown Academic Unit',
+                        'overdue_count'      => 0,
+                        'escalated_count'    => 0,
+                        'critical_sla_count' => 0,
+                    ];
+                }
+                $unitAgg[$uid]['overdue_count']++;
+                if ($concern->is_sla_priority_escalated) {
+                    $unitAgg[$uid]['escalated_count']++;
+                }
+                if ($concern->is_critical_sla_escalated) {
+                    $unitAgg[$uid]['critical_sla_count']++;
+                }
+            }
+
+            if ($concern->dept_id) {
+                $did = (int) $concern->dept_id;
+                if (!isset($deptAgg[$did])) {
+                    $deptAgg[$did] = [
+                        'id'                 => $did,
+                        'name'               => $concern->department?->name ?? 'Unknown Department',
+                        'overdue_count'      => 0,
+                        'escalated_count'    => 0,
+                        'critical_sla_count' => 0,
+                    ];
+                }
+                $deptAgg[$did]['overdue_count']++;
+                if ($concern->is_sla_priority_escalated) {
+                    $deptAgg[$did]['escalated_count']++;
+                }
+                if ($concern->is_critical_sla_escalated) {
+                    $deptAgg[$did]['critical_sla_count']++;
+                }
+            }
+        }
+
+        $byUnit = array_values($unitAgg);
+        usort($byUnit, fn ($a, $b) => $b['overdue_count'] <=> $a['overdue_count']);
+
+        $byDept = array_values($deptAgg);
+        usort($byDept, fn ($a, $b) => $b['overdue_count'] <=> $a['overdue_count']);
+
+        return [
+            'total_overdue'                   => $totalOverdue,
+            'automatically_escalated_count'   => $autoEscalatedCount,
+            'critical_sla_escalated_count'    => $criticalSlaEscalatedCount,
+            'by_academic_unit'                => $byUnit,
+            'by_department'                   => $byDept,
+            'original_priority_distribution'  => $originalDist,
+            'effective_priority_distribution' => $effectiveDist,
+            'escalation_history_summary'      => $stageSummary,
+        ];
+    }
+
+    /**
      * Check if a concern is currently accessible to the Student Affairs Office (SAO) under Option A.
      * Uses structured, current relationship records (never historical free-text routing notes):
      * - SAO is the current primary assigned department ('primary'), OR
@@ -499,7 +622,7 @@ class SaoOversightController extends Controller
             $query->where('status', $request->query('status'));
         }
         if ($request->filled('priority')) {
-            $query->where('priority', $request->query('priority'));
+            $query->whereRaw('COALESCE(effective_priority, priority) = ?', [$request->query('priority')]);
         }
         if ($request->filled('search')) {
             $search = $request->query('search');
@@ -567,6 +690,7 @@ class SaoOversightController extends Controller
         // If assigned to SAO, load routing, CAD actors, and messages
         $concern->load([
             'routingHistory.performer',
+            'priorityEscalations',
             'priorityOverriddenBy:id,name,role',
             'cadSubmittedBy:id,name,email',
             'cadDecisionBy:id,name,email',
@@ -941,6 +1065,7 @@ class SaoOversightController extends Controller
             'department',
             'student',
             'routingHistory.performer',
+            'priorityEscalations',
             'priorityOverriddenBy:id,name,role',
             'cadSubmittedBy:id,name,email',
             'cadDecisionBy:id,name,email',
@@ -991,12 +1116,17 @@ class SaoOversightController extends Controller
             $oldPriority = $concern->priority;
 
             $concern->update([
-                'priority'                 => $validated['priority'],
-                'is_priority_overridden'   => true,
-                'priority_override_reason' => $validated['reason'],
-                'priority_overridden_by'   => $user->id,
-                'priority_overridden_at'   => now(),
-                'last_updated'             => now(),
+                'priority'                       => $validated['priority'],
+                'effective_priority'             => $validated['priority'],
+                'is_sla_priority_escalated'      => false,
+                'is_critical_sla_escalated'      => false,
+                'sla_priority_escalation_reason' => null,
+                'sla_priority_escalation_stage'  => null,
+                'is_priority_overridden'         => true,
+                'priority_override_reason'       => $validated['reason'],
+                'priority_overridden_by'         => $user->id,
+                'priority_overridden_at'         => now(),
+                'last_updated'                   => now(),
             ]);
 
             ConcernRouting::create([

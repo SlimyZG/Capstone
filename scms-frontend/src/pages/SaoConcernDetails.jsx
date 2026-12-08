@@ -23,6 +23,7 @@ import SlaTrackingCard from '../components/SlaTrackingCard';
 import ConcernAttachments from '../components/ConcernAttachments';
 import CadApprovalDocumentModal from '../components/CadApprovalDocumentModal';
 import CadDecisionUploadModal from '../components/CadDecisionUploadModal';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 import {
   CoordinationActionBanners,
   InternalDepartmentChannelCard,
@@ -48,6 +49,8 @@ const SaoConcernDetails = () => {
 
   // CAD document modals & download state
   const [showCadDocModal, setShowCadDocModal] = useState(false);
+  const [showCadSubmitConfirm, setShowCadSubmitConfirm] = useState(false);
+  const [cadSubmitError, setCadSubmitError] = useState('');
   const [showCadDecisionModal, setShowCadDecisionModal] = useState(false);
   const [downloadingDoc, setDownloadingDoc] = useState(false);
 
@@ -154,18 +157,20 @@ const SaoConcernDetails = () => {
     }
   };
 
-  const handleRecordPhysicalSubmission = async () => {
-    const notes = window.prompt(
-      'Enter physical submission notes for CAD receiving (optional):',
-      'Endorsed and submitted printed approval document to CAD.'
-    );
-    if (notes === null) return;
+  const handleRecordPhysicalSubmission = () => {
+    setCadSubmitError('');
+    setShowCadSubmitConfirm(true);
+  };
+
+  const executeRecordPhysicalSubmission = async (notes) => {
+    setCadSubmitError('');
     setActionLoading('cad_submit');
     try {
-      await api.post(`/sao/concerns/${id}/cad/record-submission`, { submission_notes: notes });
+      await api.post(`/sao/concerns/${id}/cad/record-submission`, { submission_notes: notes ?? '' });
+      setShowCadSubmitConfirm(false);
       fetchConcernData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to record physical submission.');
+      setCadSubmitError(err.response?.data?.message || 'Failed to record physical submission.');
     } finally {
       setActionLoading('');
     }
@@ -325,7 +330,18 @@ const SaoConcernDetails = () => {
           {getStatusBadge(concern.status)}
           <SlaStatusBadge sla={concern.sla} status={concern.status} size="sm" showRemaining={true} />
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+          <span data-testid="concern-header-priority" className="shrink-0">
+            <PriorityBadge
+              priority={concern.effective_priority || concern.priority}
+              isOverridden={concern.is_priority_overridden}
+              isSlaEscalated={concern.is_sla_priority_escalated}
+              isCriticalSlaEscalated={concern.is_critical_sla_escalated}
+              size="md"
+            />
+          </span>
+        </div>
         <p className="text-slate-500 text-xs sm:text-sm mt-1.5">
           Submitted {formatDate(concern.submitted_at)} • Last updated {formatDate(concern.last_updated)}
         </p>
@@ -761,10 +777,10 @@ const SaoConcernDetails = () => {
                 </div>
               )}
 
-              {/* Priority Section with Override */}
+              {/* Priority Controls & Override History (badge shown prominently at top beside title) */}
               <div className="pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-slate-400 font-semibold">Priority</p>
+                  <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Priority Controls</p>
                   {canSaoOverridePriority && (
                     <button
                       type="button"
@@ -774,10 +790,6 @@ const SaoConcernDetails = () => {
                       <Sliders size={12} /> Override Priority
                     </button>
                   )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="sm" />
                 </div>
 
                 {concern.is_priority_overridden && (
@@ -1025,6 +1037,29 @@ const SaoConcernDetails = () => {
         routePrefix="/sao"
         onDecisionRecorded={() => {
           fetchConcernData();
+        }}
+      />
+
+      <ConfirmActionModal
+        isOpen={showCadSubmitConfirm}
+        eyebrow="CAD Physical Endorsement"
+        iconType="document"
+        title="Record Physical CAD Submission"
+        description="Confirm that the endorsed printed approval document has been physically submitted to CAD receiving."
+        confirmLabel="Record Submission"
+        variant="primary"
+        showInput={true}
+        inputLabel="Physical submission notes for CAD receiving (optional)"
+        inputPlaceholder="Enter submission notes..."
+        defaultInputValue="Endorsed and submitted printed approval document to CAD."
+        loading={actionLoading === 'cad_submit'}
+        error={cadSubmitError}
+        onConfirm={executeRecordPhysicalSubmission}
+        onCancel={() => {
+          if (actionLoading !== 'cad_submit') {
+            setShowCadSubmitConfirm(false);
+            setCadSubmitError('');
+          }
         }}
       />
     </div>

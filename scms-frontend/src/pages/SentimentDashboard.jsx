@@ -1798,8 +1798,10 @@ const SentimentDashboard = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <PriorityBadge
-                          priority={concern.priority}
+                          priority={concern.effective_priority || concern.priority}
                           isOverridden={concern.is_priority_overridden}
+                          isSlaEscalated={concern.is_sla_priority_escalated}
+                          isCriticalSlaEscalated={concern.is_critical_sla_escalated}
                           size="xs"
                         />
                       </td>

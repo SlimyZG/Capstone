@@ -77,7 +77,7 @@ class DeptStaffController extends Controller
             ->whereIn('status', ['pending', 'in_progress', 'approved', 'rejected', 'returned', 'resolved', 'escalated'])
             ->with(['student' => function ($q) {
                 $q->select('id', 'name', 'student_id_number', 'academic_unit_id');
-            }, 'academicUnit', 'department', 'routingHistory.performer'])
+            }, 'academicUnit', 'department', 'routingHistory.performer', 'priorityEscalations'])
             ->orderBy('submitted_at', 'desc')
             ->get()
             ->map(function ($concern) use ($user, $sla, $predictor, $dataset) {
@@ -140,6 +140,100 @@ class DeptStaffController extends Controller
             'incoming_transfers' => $incomingTransfers,
             'incoming_collaborations' => $incomingCollaborations,
             'pending_pco_approvals' => $pendingPcoApprovals,
+        ]);
+    }
+
+    /**
+     * Get overdue and SLA-escalated concerns assigned to this staff member's department or academic unit.
+     * Supports filtering by original_priority, effective_priority, status, min_overdue_hours, and escalated_only.
+     */
+    public function overdueConcerns(Request $request)
+    {
+        $user = $request->user();
+        $sla = app(\App\Services\ConcernSlaService::class);
+
+        $query = Concern::query();
+        $this->scopeForStaff($query, $user);
+
+        $unresolved = $query
+            ->whereNotIn('status', ['resolved', 'closed', 'rejected', 'withdrawn'])
+            ->whereNotNull('submitted_at')
+            ->with([
+                'student' => fn ($q) => $q->select('id', 'name', 'student_id_number', 'academic_unit_id'),
+                'academicUnit:id,name',
+                'department:id,name',
+                'routingHistory',
+                'priorityEscalations',
+            ])
+            ->orderBy('submitted_at', 'asc')
+            ->get();
+
+        $origFilter = strtolower(trim((string) $request->input('original_priority', '')));
+        $effFilter = strtolower(trim((string) $request->input('effective_priority', '')));
+        $statusFilter = strtolower(trim((string) $request->input('status', '')));
+        $minOverdueHours = $request->filled('min_overdue_hours') ? (float) $request->input('min_overdue_hours') : null;
+        $escalatedOnly = filter_var($request->input('escalated_only', false), FILTER_VALIDATE_BOOLEAN);
+
+        $items = [];
+        foreach ($unresolved as $concern) {
+            $slaInfo = $sla->describe($concern);
+            if (($slaInfo['overdue_hours'] ?? 0) <= 0) {
+                continue;
+            }
+
+            $originalPriority = strtolower((string) ($concern->ai_priority ?: $concern->priority ?: 'medium'));
+            $effectivePriority = strtolower((string) ($concern->effective_priority ?: $concern->priority ?: 'medium'));
+
+            if ($origFilter !== '' && $originalPriority !== $origFilter) {
+                continue;
+            }
+            if ($effFilter !== '' && $effectivePriority !== $effFilter) {
+                continue;
+            }
+            if ($statusFilter !== '' && strtolower((string) $concern->status) !== $statusFilter) {
+                continue;
+            }
+            if ($minOverdueHours !== null && (float) $slaInfo['overdue_hours'] < $minOverdueHours) {
+                continue;
+            }
+            if ($escalatedOnly && !$concern->is_sla_priority_escalated) {
+                continue;
+            }
+
+            $items[] = [
+                'concern_id'                     => $concern->concern_id,
+                'title'                          => $concern->title,
+                'status'                         => $concern->status,
+                'workflow_type'                  => $concern->workflow_type,
+                'original_priority'              => $originalPriority,
+                'base_priority'                  => $concern->priority,
+                'effective_priority'             => $effectivePriority,
+                'effective_priority_label'       => $slaInfo['effective_priority_label'],
+                'is_priority_overridden'         => (bool) $concern->is_priority_overridden,
+                'is_sla_priority_escalated'      => (bool) $concern->is_sla_priority_escalated,
+                'is_critical_sla_escalated'      => (bool) $concern->is_critical_sla_escalated,
+                'sla_deadline_at'                => $slaInfo['deadline_at'],
+                'overdue_hours'                  => $slaInfo['overdue_hours'],
+                'overdue_duration_label'         => $slaInfo['overdue_duration_label'],
+                'escalation_stage'               => $concern->sla_priority_escalation_stage,
+                'escalation_reason'              => $concern->sla_priority_escalation_reason,
+                'escalated_at'                   => $concern->sla_priority_escalated_at?->toIso8601String(),
+                'department_name'                => $concern->department?->name,
+                'academic_unit_name'             => $concern->academicUnit?->name,
+                'is_primary_owner'               => InterdepartmentalCoordinationController::isPrimaryOwner($user, $concern),
+                'priority_escalations'           => $concern->priorityEscalations->values(),
+            ];
+        }
+
+        usort($items, fn ($a, $b) => $b['overdue_hours'] <=> $a['overdue_hours']);
+
+        return response()->json([
+            'overdue_concerns' => $items,
+            'summary' => [
+                'total_overdue'             => count($items),
+                'automatically_escalated'   => count(array_filter($items, fn ($i) => $i['is_sla_priority_escalated'])),
+                'critical_sla_escalated'    => count(array_filter($items, fn ($i) => $i['is_critical_sla_escalated'])),
+            ],
         ]);
     }
 
@@ -249,6 +343,13 @@ class DeptStaffController extends Controller
             ], 422);
         }
 
+        if (!empty($concern->cad_status) && $concern->cad_status !== 'approved') {
+            return response()->json([
+                'message' => "Cannot resolve concern while CAD administrative approval is '{$concern->cad_status}'. Complete the mandatory CAD approval workflow and upload the signed CAD determination before resolving this concern.",
+                'cad_status' => $concern->cad_status,
+            ], 422);
+        }
+
         if ($blockingPco = InterdepartmentalCoordinationController::hasBlockingPcoApproval($concern)) {
             return response()->json([
                 'message' => "Cannot resolve concern while PCO Department Approval from {$blockingPco->approving_office_name} is '{$blockingPco->status}'. Formal departmental approval must be granted before PCO can perform and complete work requiring authorization.",
@@ -332,10 +433,23 @@ class DeptStaffController extends Controller
             ], 403);
         }
 
+        if (!in_array($concern->status, ['pending', 'in_progress', 'approved', 'returned'], true)) {
+            return response()->json([
+                'message' => 'This concern status cannot be updated from its current status (' . $concern->status . ').',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'status' => 'required|in:pending,in_progress,resolved',
             'notes' => 'nullable|string',
         ]);
+
+        if ($validated['status'] === 'resolved' && !empty($concern->cad_status) && $concern->cad_status !== 'approved') {
+            return response()->json([
+                'message' => "Cannot resolve concern while CAD administrative approval is '{$concern->cad_status}'. Complete the mandatory CAD approval workflow and upload the signed CAD determination before resolving this concern.",
+                'cad_status' => $concern->cad_status,
+            ], 422);
+        }
 
         if ($validated['status'] === 'resolved' && ($blockingPco = InterdepartmentalCoordinationController::hasBlockingPcoApproval($concern))) {
             return response()->json([
@@ -627,7 +741,7 @@ class DeptStaffController extends Controller
             $base->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $base->where('priority', $validated['priority']);
+            $base->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['category'])) {
             $catFilter = $validated['category'];
@@ -650,15 +764,15 @@ class DeptStaffController extends Controller
         $unresolvedCount = (clone $base)->whereIn('status', $unresolvedStatuses)->count();
         $resolvedCount   = (clone $base)->where('status', 'resolved')->count();
         $escalatedCount  = (clone $base)->where('status', 'escalated')->count();
-        $criticalCount   = (clone $base)->where('priority', 'critical')->count();
-        $highCount       = (clone $base)->where('priority', 'high')->count();
+        $criticalCount   = (clone $base)->whereRaw("COALESCE(effective_priority, priority) = 'critical'")->count();
+        $highCount       = (clone $base)->whereRaw("COALESCE(effective_priority, priority) = 'high'")->count();
 
         $criticalUnresolvedCount = (clone $base)
-            ->where('priority', 'critical')
+            ->whereRaw("COALESCE(effective_priority, priority) = 'critical'")
             ->whereIn('status', $unresolvedStatuses)
             ->count();
         $highUnresolvedCount = (clone $base)
-            ->where('priority', 'high')
+            ->whereRaw("COALESCE(effective_priority, priority) = 'high'")
             ->whereIn('status', $unresolvedStatuses)
             ->count();
 
@@ -691,11 +805,12 @@ class DeptStaffController extends Controller
                 $approachingCount++;
             }
 
+            $effPriority = $openConcern->resolvedEffectivePriority();
             $reasons = [];
-            if ($openConcern->priority === 'critical') {
-                $reasons[] = 'Critical Priority';
-            } elseif ($openConcern->priority === 'high') {
-                $reasons[] = 'High Priority';
+            if ($effPriority === 'critical') {
+                $reasons[] = $openConcern->is_critical_sla_escalated ? 'Critical – SLA Escalated' : 'Critical Priority';
+            } elseif ($effPriority === 'high') {
+                $reasons[] = $openConcern->is_sla_priority_escalated ? 'High Priority (SLA Escalated)' : 'High Priority';
             }
             if ($state === 'overdue') {
                 $reasons[] = 'Overdue Target';
@@ -708,19 +823,24 @@ class DeptStaffController extends Controller
 
             if (!empty($reasons)) {
                 $attentionItems[] = [
-                    'concern_id'        => $openConcern->concern_id,
-                    'title'             => $openConcern->title,
-                    'status'            => $openConcern->status,
-                    'priority'          => $openConcern->priority,
-                    'category'          => $openConcern->issue_category ?: ($openConcern->category ?: 'General'),
-                    'unit_name'         => $openConcern->department->name ?? $openConcern->academicUnit->name ?? 'Assigned Unit',
-                    'student_name'      => $openConcern->is_anonymous ? 'Anonymous' : ($openConcern->student->name ?? '—'),
-                    'submitted_at'      => $openConcern->submitted_at,
-                    'sla_state'         => $state,
-                    'target_hours'      => $slaDesc['target_hours'] ?? null,
-                    'elapsed_hours'     => isset($slaDesc['elapsed_seconds']) ? round($slaDesc['elapsed_seconds'] / 3600, 1) : null,
-                    'reasons'           => $reasons,
-                    'urgency_rank'      => ($openConcern->priority === 'critical' ? 100 : ($openConcern->priority === 'high' ? 50 : 10))
+                    'concern_id'                => $openConcern->concern_id,
+                    'title'                     => $openConcern->title,
+                    'status'                    => $openConcern->status,
+                    'priority'                  => $openConcern->priority,
+                    'ai_priority'               => $openConcern->ai_priority,
+                    'effective_priority'        => $effPriority,
+                    'is_priority_overridden'    => (bool) $openConcern->is_priority_overridden,
+                    'is_sla_priority_escalated' => (bool) $openConcern->is_sla_priority_escalated,
+                    'is_critical_sla_escalated' => (bool) $openConcern->is_critical_sla_escalated,
+                    'category'                  => $openConcern->issue_category ?: ($openConcern->category ?: 'General'),
+                    'unit_name'                 => $openConcern->department->name ?? $openConcern->academicUnit->name ?? 'Assigned Unit',
+                    'student_name'              => $openConcern->is_anonymous ? 'Anonymous' : ($openConcern->student->name ?? '—'),
+                    'submitted_at'              => $openConcern->submitted_at,
+                    'sla_state'                 => $state,
+                    'target_hours'              => $slaDesc['target_hours'] ?? null,
+                    'elapsed_hours'             => isset($slaDesc['elapsed_seconds']) ? round($slaDesc['elapsed_seconds'] / 3600, 1) : null,
+                    'reasons'                   => $reasons,
+                    'urgency_rank'              => ($effPriority === 'critical' ? 100 : ($effPriority === 'high' ? 50 : 10))
                         + ($state === 'overdue' ? 80 : ($state === 'followup_sent' ? 30 : 0))
                         + ($openConcern->status === 'escalated' ? 20 : 0),
                 ];
@@ -752,7 +872,7 @@ class DeptStaffController extends Controller
             $prevQuery->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $prevQuery->where('priority', $validated['priority']);
+            $prevQuery->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['category'])) {
             $catFilter = $validated['category'];
@@ -790,9 +910,14 @@ class DeptStaffController extends Controller
             ->pluck('count', 'status');
 
         $byPriority = (clone $base)
-            ->select('priority', \Illuminate\Support\Facades\DB::raw('count(*) as count'))
-            ->groupBy('priority')
-            ->pluck('count', 'priority');
+            ->select(\Illuminate\Support\Facades\DB::raw('COALESCE(effective_priority, priority) as eff_priority'), \Illuminate\Support\Facades\DB::raw('count(*) as count'))
+            ->groupBy('eff_priority')
+            ->pluck('count', 'eff_priority');
+
+        $byOriginalPriority = (clone $base)
+            ->select(\Illuminate\Support\Facades\DB::raw('COALESCE(ai_priority, priority) as orig_priority'), \Illuminate\Support\Facades\DB::raw('count(*) as count'))
+            ->groupBy('orig_priority')
+            ->pluck('count', 'orig_priority');
 
         // Category breakdown (issue_category fallback to category, merged by normalized display name)
         $byCategoryRows = (clone $base)
@@ -1002,6 +1127,7 @@ class DeptStaffController extends Controller
             ],
             'by_status'            => $byStatus,
             'by_priority'          => $byPriority,
+            'by_original_priority' => $byOriginalPriority,
             'by_category'          => $byCategoryRows,
             'available_categories' => $availableCategories,
             'trend'                => $trend,
@@ -1074,7 +1200,7 @@ class DeptStaffController extends Controller
             $base->where('status', $validated['status']);
         }
         if (!empty($validated['priority'])) {
-            $base->where('priority', $validated['priority']);
+            $base->whereRaw('COALESCE(effective_priority, priority) = ?', [$validated['priority']]);
         }
         if (!empty($validated['category'])) {
             $catFilter = $validated['category'];

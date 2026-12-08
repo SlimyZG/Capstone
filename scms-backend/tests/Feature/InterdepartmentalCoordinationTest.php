@@ -699,7 +699,16 @@ class InterdepartmentalCoordinationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('concern.cad_status', 'awaiting_submission');
 
-        // 12. PCO can now resolve the concern after completing the authorized work
+        // Once CAD approval is initiated, resolution is blocked until CAD approval is completed
+        $this->actingAs($this->pcoStaff, 'sanctum')
+            ->postJson("/api/dept-staff/concerns/{$concern->concern_id}/resolve", [
+                'notes' => 'Attempting resolution before CAD sign-off.',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('cad_status', 'awaiting_submission');
+
+        // 12. Once CAD approval is granted, PCO can resolve the concern after completing the authorized work
+        $concern->update(['cad_status' => 'approved']);
         $this->actingAs($this->pcoStaff, 'sanctum')
             ->postJson("/api/dept-staff/concerns/{$concern->concern_id}/resolve", [
                 'notes' => 'Completed panel and feeder replacement within approved scope.',

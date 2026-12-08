@@ -25,6 +25,7 @@ import AiSummaryCard from '../components/AiSummaryCard';
 import SlaStatusBadge from '../components/SlaStatusBadge';
 import SlaTrackingCard from '../components/SlaTrackingCard';
 import ConcernAttachments from '../components/ConcernAttachments';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 import {
   CoordinationActionBanners,
   InternalDepartmentChannelCard,
@@ -39,6 +40,8 @@ const DeanConcernDetails = () => {
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState('');
+  const [confirmModal, setConfirmModal] = useState(null);
+  const [confirmError, setConfirmError] = useState('');
   const [showOverrideModal, setShowOverrideModal] = useState(false);
   const [selectedPriority, setSelectedPriority] = useState('medium');
   const [overrideReason, setOverrideReason] = useState('');
@@ -92,20 +95,57 @@ const DeanConcernDetails = () => {
     }
   };
 
-  const handleAction = async (action) => {
-    let confirmPrompt = 'Approve this concern?';
-    if (action === 'resolve') confirmPrompt = 'Mark this concern as resolved?';
-    if (action === 'return') confirmPrompt = 'Return this concern to the department staff for further action?';
-    if (action === 'reject') confirmPrompt = 'Reject this escalated concern?';
+  const handleAction = (action) => {
+    const actionMeta = {
+      approve: {
+        eyebrow: 'Academic Approval',
+        iconType: 'approve',
+        title: 'Approve Concern',
+        description: 'Are you sure you want to approve this concern? This decision will be recorded in the concern workflow history.',
+        confirmLabel: 'Approve Concern',
+        variant: 'success',
+      },
+      resolve: {
+        eyebrow: 'Concern Resolution',
+        iconType: 'resolve',
+        title: 'Mark Concern as Resolved',
+        description: 'Are you sure you want to mark this concern as resolved? The student will be notified that this concern has been resolved.',
+        confirmLabel: 'Mark as Resolved',
+        variant: 'success',
+      },
+      return: {
+        eyebrow: 'Department Follow-Up',
+        iconType: 'return',
+        title: 'Return Concern to Department',
+        description: 'Return this concern to the department staff for further action and follow-up?',
+        confirmLabel: 'Return to Department',
+        variant: 'warning',
+      },
+      reject: {
+        eyebrow: 'Escalation Decision',
+        iconType: 'reject',
+        title: 'Reject Escalated Concern',
+        description: 'Are you sure you want to reject this escalated concern? This action will update the concern status to rejected.',
+        confirmLabel: 'Reject Concern',
+        variant: 'danger',
+      },
+    };
+    const meta = actionMeta[action] || actionMeta.approve;
+    setConfirmError('');
+    setConfirmModal({ action, ...meta });
+  };
 
-    if (!window.confirm(confirmPrompt)) return;
-
+  const executeConfirmedAction = async () => {
+    if (!confirmModal) return;
+    const { action } = confirmModal;
+    setConfirmError('');
     setActionLoading(action);
     try {
       await api.post(`/dean/concerns/${id}/${action}`);
+      setConfirmModal(null);
       fetchData();
     } catch (err) {
-      alert(err.response?.data?.message || 'Action failed.');
+      setConfirmError(err.response?.data?.message || 'Action failed.');
     } finally {
       setActionLoading('');
     }
@@ -239,7 +279,18 @@ const DeanConcernDetails = () => {
           {getStatusBadge(concern.status)}
           <SlaStatusBadge sla={concern.sla} status={concern.status} size="sm" showRemaining={true} />
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">{concern.title}</h1>
+          <span data-testid="concern-header-priority" className="shrink-0">
+            <PriorityBadge
+              priority={concern.effective_priority || concern.priority}
+              isOverridden={concern.is_priority_overridden}
+              isSlaEscalated={concern.is_sla_priority_escalated}
+              isCriticalSlaEscalated={concern.is_critical_sla_escalated}
+              size="md"
+            />
+          </span>
+        </div>
         <p className="text-slate-500 text-xs sm:text-sm mt-1.5">
           Submitted by <span className="font-semibold text-slate-700">{studentName} (ID: {studentId})</span> • {formatDate(concern.submitted_at || concern.created_at)}
         </p>
@@ -462,10 +513,10 @@ const DeanConcernDetails = () => {
                   )}
                 </div>
               )}
-              {/* Priority Overview with Override capability */}
+              {/* Priority Assessment & Override capability (badge shown prominently at top beside title) */}
               <div className="pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Priority Level</p>
+                  <p className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">Priority Controls</p>
                   {!isPcoApproverView && (
                     <button
                       type="button"
@@ -475,10 +526,6 @@ const DeanConcernDetails = () => {
                       <Sliders size={12} /> Override Priority
                     </button>
                   )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <PriorityBadge priority={concern.priority} isOverridden={concern.is_priority_overridden} size="sm" />
                 </div>
 
                 {concern.ai_priority_explanation && (
@@ -628,6 +675,25 @@ const DeanConcernDetails = () => {
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmModal)}
+        eyebrow={confirmModal?.eyebrow || ''}
+        iconType={confirmModal?.iconType || ''}
+        title={confirmModal?.title || ''}
+        description={confirmModal?.description || ''}
+        confirmLabel={confirmModal?.confirmLabel || 'Confirm'}
+        variant={confirmModal?.variant || 'primary'}
+        loading={Boolean(actionLoading)}
+        error={confirmError}
+        onConfirm={executeConfirmedAction}
+        onCancel={() => {
+          if (!actionLoading) {
+            setConfirmModal(null);
+            setConfirmError('');
+          }
+        }}
+      />
     </div>
   );
 };

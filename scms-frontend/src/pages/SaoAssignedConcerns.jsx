@@ -251,7 +251,18 @@ const SaoAssignedConcerns = () => {
                       )}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
-                      <PriorityBadge priority={c.priority} isOverridden={c.is_priority_overridden} size="xs" />
+                      <PriorityBadge
+                        priority={c.effective_priority || c.priority}
+                        isOverridden={c.is_priority_overridden}
+                        isSlaEscalated={c.is_sla_priority_escalated}
+                        isCriticalSlaEscalated={c.is_critical_sla_escalated}
+                        size="xs"
+                      />
+                      {c.is_sla_priority_escalated && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 capitalize">
+                          Original: {c.ai_priority || c.priority}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1">

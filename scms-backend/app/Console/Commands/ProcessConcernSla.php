@@ -27,11 +27,12 @@ class ProcessConcernSla extends Command
         $stats = $sla->process();
 
         $this->info(sprintf(
-            'SLA run complete: %d scanned, %d follow-up(s), %d escalation(s), %d overdue notice(s).',
+            'SLA run complete: %d scanned, %d follow-up(s), %d escalation(s), %d overdue notice(s), %d priority escalation(s).',
             $stats['scanned'],
             $stats['followups'],
             $stats['escalations'],
-            $stats['overdue_notices']
+            $stats['overdue_notices'],
+            $stats['priority_escalations'] ?? 0
         ));
 
         return self::SUCCESS;

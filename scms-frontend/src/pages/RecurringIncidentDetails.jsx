@@ -6,6 +6,8 @@ import {
   Layers, CheckCircle2, ChevronRight, X, AlertCircle, Unlink
 } from 'lucide-react';
 import api from '../api';
+import PriorityBadge from '../components/PriorityBadge';
+import ConfirmActionModal from '../components/ConfirmActionModal';
 
 const RecurringIncidentDetails = () => {
   const { id } = useParams();
@@ -25,6 +27,8 @@ const RecurringIncidentDetails = () => {
 
   // Unlink concern state
   const [unlinkingConcernId, setUnlinkingConcernId] = useState(null);
+  const [unlinkTargetId, setUnlinkTargetId] = useState(null);
+  const [unlinkError, setUnlinkError] = useState('');
 
   const getRolePrefix = () => {
     if (user?.role === 'sao') return 'sao';
@@ -81,17 +85,21 @@ const RecurringIncidentDetails = () => {
     }
   };
 
-  const handleUnlinkConcern = async (concernId) => {
-    if (!window.confirm(`Are you sure you want to unlink concern #${concernId} from this incident?`)) {
-      return;
-    }
+  const handleUnlinkConcern = (concernId) => {
+    setUnlinkError('');
+    setUnlinkTargetId(concernId);
+  };
 
+  const executeUnlinkConcern = async () => {
+    if (!unlinkTargetId) return;
+    setUnlinkError('');
     try {
-      setUnlinkingConcernId(concernId);
-      await api.post(`/${rolePrefix}/recurring-incidents/${id}/unlink/${concernId}`);
+      setUnlinkingConcernId(unlinkTargetId);
+      await api.post(`/${rolePrefix}/recurring-incidents/${id}/unlink/${unlinkTargetId}`);
+      setUnlinkTargetId(null);
       fetchIncident();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to unlink concern.');
+      setUnlinkError(err.response?.data?.message || 'Failed to unlink concern.');
     } finally {
       setUnlinkingConcernId(null);
     }
@@ -127,26 +135,6 @@ const RecurringIncidentDetails = () => {
           </span>
         );
     }
-  };
-
-  const getPriorityBadge = (priority, isOverridden) => {
-    let colorClasses = 'bg-slate-100 text-slate-700 border-slate-200';
-    if (priority === 'critical') colorClasses = 'bg-red-100 text-red-700 border-red-300 font-bold';
-    else if (priority === 'high') colorClasses = 'bg-amber-100 text-amber-800 border-amber-300 font-semibold';
-    else if (priority === 'medium') colorClasses = 'bg-blue-100 text-blue-700 border-blue-200';
-    else if (priority === 'low') colorClasses = 'bg-emerald-100 text-emerald-700 border-emerald-200';
-
-    return (
-      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border ${colorClasses}`}>
-        <span className="uppercase">{priority || 'low'}</span>
-        {isOverridden && (
-          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 bg-amber-100 text-amber-800 rounded border border-amber-200" title="Manual Priority Override">
-            <Shield size={10} />
-            OVERRIDDEN
-          </span>
-        )}
-      </span>
-    );
   };
 
   const formatDate = (iso) => {
@@ -215,7 +203,11 @@ const RecurringIncidentDetails = () => {
                   </span>
                 )}
                 {getTierBadge(incident.recurrence_tier)}
-                {getPriorityBadge(incident.priority, incident.is_priority_overridden)}
+                <PriorityBadge
+                  priority={incident.priority}
+                  isOverridden={Boolean(incident.is_priority_overridden)}
+                  size="sm"
+                />
                 <span className="text-xs px-2.5 py-1 rounded-full uppercase font-medium bg-slate-100 text-slate-700">
                   Status: {incident.status}
                 </span>
@@ -332,9 +324,9 @@ const RecurringIncidentDetails = () => {
           {user?.role === 'sao' && !isSaoAssigned ? (
             <div className="p-8 text-center bg-slate-50 border-t border-[#E2E8F0]">
               <Shield size={32} className="mx-auto text-blue-600 mb-2" />
-              <h3 className="text-sm font-bold text-slate-800">Option A Institutional Oversight</h3>
+              <h3 className="text-sm font-bold text-slate-800">Institutional Oversight</h3>
               <p className="text-xs text-slate-500 mt-1 max-w-lg mx-auto leading-relaxed">
-                In accordance with established SCMS privacy boundaries (Option A), individual concern records for this incident are managed directly by the assigned operational unit or college dean. SAO maintains institution-wide aggregate monitoring.
+                Individual concern records for this incident are managed directly by the assigned operational unit or college dean. SAO maintains institution-wide aggregate monitoring while respecting established access permissions.
               </p>
             </div>
           ) : (
@@ -371,7 +363,22 @@ const RecurringIncidentDetails = () => {
                             {c.status}
                           </span>
                         </td>
-                        <td className="px-6 py-4">{getPriorityBadge(c.priority, c.is_priority_overridden)}</td>
+                        <td className="px-6 py-4">
+                          <div className="flex flex-col gap-0.5">
+                            <PriorityBadge
+                              priority={c.effective_priority || c.priority}
+                              isOverridden={Boolean(c.is_priority_overridden)}
+                              isSlaEscalated={Boolean(c.is_sla_priority_escalated)}
+                              isCriticalSlaEscalated={Boolean(c.is_critical_sla_escalated)}
+                              size="xs"
+                            />
+                            {c.is_sla_priority_escalated && (c.ai_priority || c.priority) && (
+                              <span className="text-[10px] text-slate-500 capitalize">
+                                Original: {c.ai_priority || c.priority}
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="px-6 py-4 text-xs text-slate-500">{formatDate(c.submitted_at)}</td>
                         {canUnlink && (
                           <td className="px-6 py-4 text-right">
@@ -513,6 +520,25 @@ const RecurringIncidentDetails = () => {
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(unlinkTargetId)}
+        eyebrow="Recurring Incident"
+        iconType="unlink"
+        title="Unlink Concern from Incident"
+        description={`Are you sure you want to unlink concern #${unlinkTargetId || ''} from this recurring incident?`}
+        confirmLabel="Unlink Concern"
+        variant="danger"
+        loading={Boolean(unlinkingConcernId)}
+        error={unlinkError}
+        onConfirm={executeUnlinkConcern}
+        onCancel={() => {
+          if (!unlinkingConcernId) {
+            setUnlinkTargetId(null);
+            setUnlinkError('');
+          }
+        }}
+      />
     </div>
   );
 };

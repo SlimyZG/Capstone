@@ -9,6 +9,7 @@ import {
   LogOut, 
   BarChart2, 
   Activity, 
+  Tag,
   Menu, 
   X, 
   Briefcase 
@@ -26,11 +27,12 @@ const DeptStaffLayout = ({ children }) => {
   };
 
   const navItems = [
-    { name: 'Dashboard',           path: '/dept-staff',          icon: LayoutDashboard },
-    { name: 'Concern Queue',       path: '/dept-staff/concerns', icon: AlertTriangle },
-    { name: 'Reports',             path: '/dept-staff/reports',  icon: BarChart2 },
-    { name: 'Sentiment Analytics', path: '/analytics',           icon: Activity },
-    { name: 'Profile',             path: '/dept-staff/profile',  icon: User },
+    { name: 'Dashboard',           path: '/dept-staff',                icon: LayoutDashboard },
+    { name: 'Concern Queue',       path: '/dept-staff/concerns',       icon: AlertTriangle },
+    { name: 'Priority Terms',      path: '/dept-staff/priority-terms', icon: Tag },
+    { name: 'Reports',             path: '/dept-staff/reports',        icon: BarChart2 },
+    { name: 'Sentiment Analytics', path: '/analytics',                 icon: Activity },
+    { name: 'Profile',             path: '/dept-staff/profile',        icon: User },
   ];
 
   const initials = user?.name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'S';

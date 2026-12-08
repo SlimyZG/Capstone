@@ -72,4 +72,47 @@ return [
 
     // How often the Laravel scheduler runs the processor (cron expression).
     'schedule_cron' => env('SLA_SCHEDULE_CRON', '*/15 * * * *'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Automatic Priority Escalation Based on Overdue SLA (Cumulative Stages)
+    |--------------------------------------------------------------------------
+    |
+    | Proposed prototype defaults (configurable via .env for institutional approval).
+    | The escalation timer starts ONLY AFTER the authoritative SLA deadline
+    | (clock_start + targets_hours[base_priority]) has been exceeded.
+    |
+    | Cumulative progression:
+    |   Low    + 48h overdue           -> Medium  (48h total overdue)
+    |   Medium + 24h additional overdue -> High    (72h for Low; 24h for Medium)
+    |   High   + 12h additional overdue -> Critical (84h for Low; 36h for Medium; 12h for High)
+    |                                      flagged as CRITICAL - SLA ESCALATED
+    |   Critical                       -> Remains genuine Critical (safety severity preserved)
+    |
+    */
+    'priority_escalation' => [
+        'enabled' => (bool) env('SLA_PRIORITY_ESCALATION_ENABLED', true),
+
+        'thresholds_hours' => [
+            'low'    => (float) env('SLA_ESCALATE_LOW_OVERDUE_HOURS', 48),
+            'medium' => (float) env('SLA_ESCALATE_MEDIUM_OVERDUE_HOURS', 24),
+            'high'   => (float) env('SLA_ESCALATE_HIGH_OVERDUE_HOURS', 12),
+        ],
+
+        'transitions' => [
+            'low'    => 'medium',
+            'medium' => 'high',
+            'high'   => 'critical',
+        ],
+
+        'stages' => [
+            'low'    => 'low_to_medium',
+            'medium' => 'medium_to_high',
+            'high'   => 'high_to_critical_sla',
+        ],
+
+        // Unresolved statuses eligible for overdue priority escalation.
+        // Resolved, closed, rejected, and withdrawn concerns never escalate.
+        'eligible_statuses' => ['pending', 'in_progress', 'returned', 'approved', 'escalated'],
+    ],
 ];
