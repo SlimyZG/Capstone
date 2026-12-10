@@ -641,6 +641,7 @@ class SaoOversightController extends Controller
             'priorityOverriddenBy:id,name,role',
             'routingHistory',
         ])
+        ->orderByRaw("CASE LOWER(COALESCE(effective_priority, priority, '')) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END ASC")
         ->orderBy('submitted_at', 'desc')
         ->paginate(15);
 

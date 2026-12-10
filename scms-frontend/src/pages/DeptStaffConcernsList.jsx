@@ -10,6 +10,7 @@ import AiCategoryBadge from '../components/AiCategoryBadge';
 import EmptyState from '../components/EmptyState';
 import PaginationControls from '../components/PaginationControls';
 import OverdueConcernsSection from '../components/OverdueConcernsSection';
+import { sortConcernsByPriority } from '../utils/concernPrioritySort';
 
 const COORDINATION_BADGE_MAP = {
   primary: { label: 'Primary Owner', className: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -61,7 +62,7 @@ const DeptStaffConcernsList = () => {
   };
 
   const filteredConcerns = useMemo(() => {
-    return concerns.filter(c => {
+    const filtered = concerns.filter(c => {
       const matchSearch = c.concern_id.toString().includes(searchTerm) ||
         (c.student?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         c.title.toLowerCase().includes(searchTerm.toLowerCase());
@@ -84,6 +85,8 @@ const DeptStaffConcernsList = () => {
 
       return matchSearch && matchPriority && matchStatus && matchRole;
     });
+
+    return sortConcernsByPriority(filtered);
   }, [concerns, searchTerm, priorityFilter, statusFilter, roleFilter]);
 
   const totalPages = Math.ceil(filteredConcerns.length / pageSize);

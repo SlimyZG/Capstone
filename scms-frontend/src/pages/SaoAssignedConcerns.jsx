@@ -18,6 +18,7 @@ import AiCategoryBadge from '../components/AiCategoryBadge';
 import EmptyState from '../components/EmptyState';
 import PaginationControls from '../components/PaginationControls';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { sortConcernsByPriority } from '../utils/concernPrioritySort';
 
 const SaoAssignedConcerns = () => {
   const [concerns, setConcerns] = useState([]);
@@ -71,7 +72,7 @@ const SaoAssignedConcerns = () => {
       if (search) params.append('search', search);
 
       const res = await api.get(`/sao/assigned-concerns?${params.toString()}`);
-      setConcerns(res.data.concerns?.data || []);
+      setConcerns(sortConcernsByPriority(res.data.concerns?.data || []));
       setPagination(res.data.concerns);
       if (res.data.sao_department) {
         setSaoDept(res.data.sao_department);

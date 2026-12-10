@@ -12,6 +12,7 @@ import PaginationControls from '../components/PaginationControls';
 import LoadingSpinner from '../components/LoadingSpinner';
 import OverdueConcernsSection from '../components/OverdueConcernsSection';
 import ConfirmActionModal from '../components/ConfirmActionModal';
+import { sortConcernsByPriority } from '../utils/concernPrioritySort';
 
 const DeanEscalatedConcerns = () => {
   const [directConcerns, setDirectConcerns] = useState([]);
@@ -92,13 +93,14 @@ const DeanEscalatedConcerns = () => {
 
   const filtered = useMemo(() => {
     const term = searchTerm.toLowerCase();
-    return allConcerns.filter(c => {
+    const matched = allConcerns.filter(c => {
       return (
         c.concern_id.toString().includes(term) ||
         (c.student?.name || '').toLowerCase().includes(term) ||
         (c.title || '').toLowerCase().includes(term)
       );
     });
+    return sortConcernsByPriority(matched);
   }, [allConcerns, searchTerm]);
 
   const totalPages = Math.ceil(filtered.length / pageSize);
